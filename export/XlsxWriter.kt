@@ -16,10 +16,16 @@ object XlsxWriter {
     private const val LIMIT = 50_000_000
     private fun parse(bytes: ByteArray): Document = DocumentBuilderFactory.newInstance().apply {
         isNamespaceAware = true
-        setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
-        setFeature("http://xml.org/sax/features/external-general-entities", false)
-        setFeature("http://xml.org/sax/features/external-parameter-entities", false)
-    }.newDocumentBuilder().parse(ByteArrayInputStream(bytes))
+        // Android's Harmony DOM parser does not resolve external entities or expand DTD
+        // entities. It reports DOCTYPE nodes but rejects the Xerces feature names.
+        if (javaClass.name != "org.apache.harmony.xml.parsers.DocumentBuilderFactoryImpl") {
+            setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+            setFeature("http://xml.org/sax/features/external-general-entities", false)
+            setFeature("http://xml.org/sax/features/external-parameter-entities", false)
+        }
+    }.newDocumentBuilder().parse(ByteArrayInputStream(bytes)).also {
+        require(it.doctype == null) { "DOCTYPE is not allowed in worksheet XML" }
+    }
     private fun elements(doc: Document, name: String): List<Element> = doc.getElementsByTagNameNS(NS,name).let { n -> (0 until n.length).map { n.item(it) as Element } }
     private fun children(e: Element, name: String) = (0 until e.childNodes.length).map { e.childNodes.item(it) }.filter { it.namespaceURI == NS && it.localName == name }
     private fun serialize(doc: Document): ByteArray = ByteArrayOutputStream().also { TransformerFactory.newInstance().newTransformer().transform(DOMSource(doc),StreamResult(it)) }.toByteArray()
