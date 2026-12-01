@@ -26,12 +26,17 @@ private fun id() = UUID.randomUUID().toString()
 @Composable
 fun ClaimlyApp(actions: ClaimActions, platform: ClaimlyPlatform? = null, vehiclePercent: String? = null, onSettings: (() -> Unit)? = null) {
     ClaimlyTheme {
-        ClaimlyHome(actions, platform)
+        ClaimlyHome(actions, platform, vehiclePercent, onSettings)
     }
 }
 
 @Composable
-private fun ClaimlyHome(actions: ClaimActions, platform: ClaimlyPlatform?) {
+private fun ClaimlyHome(
+    actions: ClaimActions,
+    platform: ClaimlyPlatform?,
+    vehiclePercent: String?,
+    onSettings: (() -> Unit)?
+) {
     val scope=rememberCoroutineScope()
     val context=LocalContext.current
     var invoices by remember { mutableStateOf(emptyList<Invoice>()) }
