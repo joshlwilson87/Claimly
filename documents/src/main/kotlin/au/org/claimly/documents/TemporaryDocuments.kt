@@ -5,7 +5,8 @@ import java.io.IOException
 
 /** Dedicated private scratch directory. Caller serializes operations in this process. */
 internal class TemporaryDocuments(cache: File) {
-    private val directory = File(cache, "claimly-document-scratch-v1")
+    // Android may expose the app-provided private cache through a system path alias.
+    private val directory = File(cache.canonicalFile, "claimly-document-scratch-v1")
     fun prepare(now: Long = System.currentTimeMillis()) {
         if (!directory.isDirectory && !directory.mkdirs()) throw IOException("Private scratch unavailable")
         if (directory.canonicalFile != directory.absoluteFile) throw IOException("Unexpected scratch path")
