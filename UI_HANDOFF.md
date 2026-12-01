@@ -1,0 +1,9 @@
+# Interface R9 — baseline 1.0 — freeze candidate
+Cumulative UI-only package. R9 changes ClaimlyUi.kt, DocumentPreview.kt, Brand.kt and integration documentation. Canonical contracts unchanged. All six standalone Kotlin smoke suites compiled together and ran successfully: 39 checks (8 values, 8 validation, 8 mock, 6 mask, 6 receipt filter, 3 batch totals). Android Compose compilation, accessibility and device testing NOT run. Selected invoice ID and masks now saveable; verify restoration timing after asynchronous refresh. Activity results wait for busy operation before dispatch; verify lifecycle cancellation and orphan capture cleanup. Dark primary changed from C64A29 to E77B5B with dark foreground for contrast; design deviation for review. Page count remains unavailable. No other stream files included.
+## Lead integration checklist
+- Merge ui/ only, replacing earlier UI revision; preserve debug source separation and resource names.
+- Wire ClaimlyApp(productionActions, platform) with production ClaimActions and optional ClaimlyPlatform; never use mock in release.
+- Configure private FileProvider and URI grants; implement capture cleanup including abandoned captures, and export sharing with read-only grants. Do not expose originals unnecessarily.
+- Include Compose Material3, foundation, activity-compose, coroutines and java.time support; verify namespace resource lookup and shrinking. Configure launcher and splash from branding assets.
+- Compile debug and release; verify import, camera cancel/rotate, extraction retry, allocation, redaction geometry/export, lifecycle transitions and sharing on device. Check large text, narrow screens, dark contrast and TalkBack. Verify redaction removes underlying content in exported PDFs.
+- Outstanding: durable extraction/edit recovery, page count, confirmed line item persistence, reports/reminders/backup, historical export retrieval. See CHANGE_REQUESTS.md. No claim of production readiness.

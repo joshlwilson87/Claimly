@@ -1,0 +1,1 @@
+Settings integration: persist setup completion with backwards-compatible settings v2; expose private setup from Settings; pass configured vehicle percentage to new expense editor as editable default. Historical expenses unchanged. UI changes limited to wiring; Android compilation pending. Invoice review persistence, biometrics, backup UI and OneDrive remain outstanding.

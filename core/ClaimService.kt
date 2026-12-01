@@ -1,0 +1,66 @@
+package au.org.claimly.core
+
+import au.org.claimly.contracts.*
+import au.org.claimly.data.Ledger
+import au.org.claimly.export.*
+import java.io.InputStream
+
+/** Caller must dispatch blocking operations off the Android main thread. */
+interface ExportConfiguration {
+    suspend fun template(kind: BatchKind): InputStream
+    suspend fun headers(batch: Batch): Map<String, CellValue>
+}
+class ClaimService(private val ledger: Ledger, private val storage: DocumentAccess,
+                   private val documents: DocumentEngine, private val config: ExportConfiguration): ClaimActions {
+    override suspend fun importDocument(mimeType: String, input: InputStream): DocumentRef = input.use {
+        require(mimeType in setOf("application/pdf", "image/jpeg", "image/png"))
+        storage.store(mimeType, it)
+    }
+    override suspend fun extract(document: DocumentRef) = documents.extract(document)
+    override suspend fun saveInvoice(invoice: Invoice) = ledger.saveInvoice(invoice)
+    override suspend fun invoices() = ledger.snapshot().invoices.values.toList()
+    override suspend fun batches() = ledger.snapshot().batches.values.toList()
+    override suspend fun createBatch(kind: BatchKind) = ledger.createBatch(kind)
+    override suspend fun saveExpense(batchId: String, expense: Expense) = ledger.saveExpense(batchId, expense)
+    override suspend fun removeExpense(batchId: String, expenseId: String) = ledger.removeExpense(batchId, expenseId)
+    override suspend fun preview(document: DocumentRef, page: Int, masks: List<PageRect>): ByteArray {
+        require(page >= 0); return documents.preview(document, page, masks)
+    }
+    override suspend fun accounts() = ledger.snapshot().accounts.toList()
+    override suspend fun addAccount(name: String) = ledger.addAccount(name)
+    override suspend fun transition(batchId: String, target: BatchState) = ledger.transition(batchId, target)
+    override suspend fun export(batchId: String): ExportResult {
+        val snapshot = ledger.snapshot()
+        val batch = snapshot.batches.getValue(batchId)
+        snapshot.exports[batchId]?.let { return it }
+        require(batch.state == BatchState.DRAFT)
+        val plans = ExportPlanner.plan(batch)
+        val headers = config.headers(batch).toMap()
+        val books = mutableListOf<DocumentRef>(); val pdfs = mutableListOf<DocumentRef>()
+        for ((index, plan) in plans.withIndex()) {
+            val bytes = config.template(batch.kind).use { XlsxWriter.write(it, batch.kind, plan, headers) }
+            val entries = supportingEntries(plan, snapshot.invoices, index)
+            books += bytes.inputStream().use { storage.store("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", it) }
+            pdfs += documents.compileSupportingPdf(entries)
+        }
+        val result = ExportResult(books.toList(), pdfs.toList())
+        ledger.recordExport(batch, result)
+        return result
+    }
+}
+/** Cumulative rounding reconciles vehicle GST with the workbook group total. */
+fun supportingEntries(plan: WorkbookPlan, invoices: Map<String, Invoice>, index: Int): List<SupportingEntry> {
+    var vehicleTax = 0L; var allocated = 0L
+    return plan.expenses.mapIndexed { row, e ->
+        val tax = when(e.kind) {
+            ClaimKind.PERSONAL -> 0L
+            ClaimKind.VEHICLE -> {
+                vehicleTax = Math.addExact(vehicleTax, e.gstCents!!)
+                val next = Finance.portion(vehicleTax, Finance.rate(e.businessPercent!!))
+                (next - allocated).also { allocated = next }
+            }
+            else -> e.gstCents!!
+        }
+        SupportingEntry(invoices.getValue(e.invoiceId).document, "${index+1}-${row+1}", e.description, e.grossCents, tax, e.masks)
+    }.also { require(Finance.sum(it.map { entry -> entry.claimGstCents }) == plan.totals.claimGst) }
+}

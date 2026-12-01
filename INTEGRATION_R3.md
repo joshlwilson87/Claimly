@@ -1,0 +1,2 @@
+# Revision 3
+Added offline encrypted generation staging and authenticated atomic active pointer. Five JVM checks passed. Host must quiesce writers, import ledger into Room and reopen storage; not wired to live app. Old generations retained; directory fsync/power loss and concurrent publication not tested. CI workflow uses Gradle 8.9/JDK17/SDK35, debug APK artifact only, no publishing or signing. CI not run. Shared contracts and UI unchanged.

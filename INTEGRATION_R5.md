@@ -1,0 +1,2 @@
+# Revision 5
+Encrypted recurring reminder repository, bounded versioned codec, atomic updates, daily WorkManager notification worker and notification permission declaration. Notifications contain no financial details. Six JVM checks passed. Android worker uncompiled; runtime permission request, settings toggle scheduling, reminder CRUD UI and notification tap navigation remain unwired. No exact alarm guarantee. Single repository instance should own writes. No changes to UI or contracts.

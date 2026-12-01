@@ -1,0 +1,2 @@
+# R7 launcher integration
+Added process-owned asynchronous runtime and launcher Activity. Runtime initialization survives Activity recreation, failures show a generic message without resetting storage. Actual recorded export equality authorizes sharing on the existing IO bridge. No UI or contract modifications. Android compilation unavailable; no device verification. Failed initialization is cached until process restart. No automatic cleanup invoked because recreation could interrupt camera capture. Setup, backup and biometric wiring outstanding.

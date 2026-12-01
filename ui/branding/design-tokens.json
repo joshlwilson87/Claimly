@@ -1,0 +1,32 @@
+{
+  "light": {
+    "background": "#F8F0E5",
+    "surface": "#FFF8EE",
+    "text": "#381C12",
+    "primary": "#AD391C",
+    "onPrimary": "#FFFFFF",
+    "outline": "#D8C7B7"
+  },
+  "dark": {
+    "background": "#30251F",
+    "surface": "#42352C",
+    "text": "#F8F0E5",
+    "primary": "#C64A29",
+    "onPrimary": "#FFFFFF",
+    "outline": "#66564A"
+  },
+  "spacingDp": [
+    4,
+    8,
+    12,
+    16,
+    24,
+    32
+  ],
+  "cornerRadiusDp": {
+    "card": 16,
+    "button": 16
+  },
+  "minTouchTargetDp": 48,
+  "typography": "System sans for UI; outlined custom wordmark asset"
+}

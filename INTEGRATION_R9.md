@@ -1,0 +1,2 @@
+# Revision 9
+Added BackupCollection and standalone tests. Collects unique referenced documents with bounded reads, validates ledger, copies supplied configuration and reminder payloads. Six JVM checks passed. Fixed encoder ledger bound to match decoder. Caller must exclude concurrent writes; configuration serialization, templates, UI, scheduling and live restore remain outstanding. Existing 64 MiB aggregate cap retained. No Android build performed.

@@ -1,0 +1,43 @@
+plugins {
+    id("com.android.application") version "8.7.3"
+    id("org.jetbrains.kotlin.android") version "2.0.21"
+    id("org.jetbrains.kotlin.plugin.compose") version "2.0.21"
+    id("com.google.devtools.ksp") version "2.0.21-1.0.28"
+}
+android {
+    namespace = "au.org.claimly"
+    compileSdk = 35
+    defaultConfig { applicationId = "au.org.claimly"; minSdk = 26; targetSdk = 35; versionCode = 1; versionName = "0.1.0"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
+    buildTypes { getByName("debug") { applicationIdSuffix = ".prototype"; versionNameSuffix = "-prototype" } }
+    buildFeatures { compose = true }
+    compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
+    kotlinOptions { jvmTarget = "17" }
+    sourceSets {
+        getByName("main") {
+            java.srcDirs("src/main/kotlin", "../contracts", "../core", "../data", "../export", "../ui/src/main/kotlin", "../documents/src/main/kotlin")
+            java.exclude("**/tests/**", "**/*Test.kt", "**/build/**", "src/debug/**")
+            res.srcDir("../ui/src/main/res")
+        }
+        getByName("androidTest") { java.srcDir("../documents/src/androidTest/kotlin"); assets.srcDir("../documents/tests/fixtures") }
+        getByName("debug").java.srcDir("../ui/src/debug/kotlin")
+    }
+}
+ksp { arg("room.schemaLocation", "$projectDir/schemas") }
+dependencies {
+    implementation("androidx.biometric:biometric:1.1.0")
+    implementation("androidx.fragment:fragment-ktx:1.8.5")
+    implementation("androidx.exifinterface:exifinterface:1.3.7")
+    implementation("com.google.mlkit:text-recognition:16.0.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-play-services:1.9.0")
+    androidTestImplementation("androidx.test:runner:1.6.2")
+    androidTestImplementation("androidx.test.ext:junit:1.2.1")
+    implementation(platform("androidx.compose:compose-bom:2024.12.01"))
+    implementation("androidx.compose.material3:material3")
+    implementation("androidx.compose.foundation:foundation")
+    implementation("androidx.activity:activity-compose:1.10.0")
+    implementation("androidx.core:core-ktx:1.15.0")
+    implementation("androidx.room:room-runtime:2.6.1")
+    implementation("androidx.work:work-runtime-ktx:2.10.0")
+    ksp("androidx.room:room-compiler:2.6.1")
+    implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.9.0")
+}

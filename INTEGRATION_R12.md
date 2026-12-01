@@ -1,0 +1,2 @@
+# Revision 12
+Atomic reviewed invoice and item registration in Ledger, with idempotent identical item registration. Six standalone checks passed. Added test to regression script (combined script not rerun). Shared contracts unchanged. UI and service still need an explicit reviewed-item interface; do not automatically trust OCR candidates. Existing ledger schema stores amounts and IDs only, not item descriptions or geometry. Android compilation pending.

@@ -1,0 +1,32 @@
+package au.org.claimly.data
+import au.org.claimly.contracts.*
+import java.io.*
+
+/** Versioned snapshot format, independent of Android and Java object serialization. */
+object LedgerCodec {
+ private const val LIMIT = 1000000
+ private fun DataOutputStream.str(v:String) { val b=v.toByteArray(Charsets.UTF_8); require(b.size<=LIMIT); writeInt(b.size); write(b) }
+ private fun DataInputStream.str():String { val n=readInt(); require(n in 0..LIMIT); return ByteArray(n).also { readFully(it) }.toString(Charsets.UTF_8) }
+ private fun DataOutputStream.opt(v:String?) { writeBoolean(v!=null); if(v!=null) str(v) }
+ private fun DataInputStream.opt()=if(readBoolean()) str() else null
+ private fun DataOutputStream.tax(v:Long?) { writeBoolean(v!=null); if(v!=null) writeLong(v) }
+ private fun DataInputStream.tax()=if(readBoolean()) readLong() else null
+ private fun <T> DataOutputStream.seq(v:Collection<T>, f:DataOutputStream.(T)->Unit) { require(v.size<=LIMIT); writeInt(v.size); v.forEach { f(it) } }
+ private fun <T> DataInputStream.seq(f:DataInputStream.()->T):List<T> { val n=readInt(); require(n in 0..LIMIT); return List(n){f()} }
+ fun encode(s:LedgerState):ByteArray { val bytes=ByteArrayOutputStream(); DataOutputStream(bytes).use { o -> with(o) {
+ writeInt(0x434C4D59); writeInt(1)
+ seq(s.invoices.values){str(it.id);str(it.document.id);str(it.merchant);str(it.date);writeLong(it.grossCents);tax(it.gstCents)}
+ seq(s.batches.values){ b -> str(b.id);str(b.kind.name);str(b.state.name);seq(b.expenses){ e -> str(e.id);str(e.invoiceId);str(e.kind.name);str(e.date);str(e.description);writeLong(e.grossCents);tax(e.gstCents);opt(e.account);opt(e.businessPercent);seq(e.allocations){str(it.itemId);writeLong(it.grossCents);tax(it.gstCents)};seq(e.masks){writeInt(it.page);writeDouble(it.left);writeDouble(it.top);writeDouble(it.right);writeDouble(it.bottom)} } }
+ seq(s.items){str(it.invoiceId);str(it.id);writeLong(it.gross);tax(it.gst)}
+ seq(s.exports.entries){str(it.key);seq(it.value.workbooks){str(it.id)};seq(it.value.supportingPdfs){str(it.id)}}
+ seq(s.accounts){str(it)}
+ } }; return bytes.toByteArray() }
+ fun decode(bytes:ByteArray):LedgerState = DataInputStream(ByteArrayInputStream(bytes)).use { i -> with(i) {
+ require(readInt()==0x434C4D59 && readInt()==1){"Unsupported ledger format"}
+ val invoices=seq{Invoice(str(),DocumentRef(str()),str(),str(),readLong(),tax())}.associateBy{it.id}
+ val batches=seq{Batch(str(),BatchKind.valueOf(str()),BatchState.valueOf(str()),seq{Expense(str(),str(),ClaimKind.valueOf(str()),str(),str(),readLong(),tax(),opt(),opt(),seq{Allocation(str(),readLong(),tax())},seq{PageRect(readInt(),readDouble(),readDouble(),readDouble(),readDouble())})})}.associateBy{it.id}
+ val items=seq{InvoiceItem(str(),str(),readLong(),tax())}
+ val exports=seq{str() to ExportResult(seq{DocumentRef(str())},seq{DocumentRef(str())})}.toMap()
+ val accounts=seq{str()}.toSet(); require(read()==-1){"Trailing ledger data"}; LedgerState(invoices,batches,items,exports,accounts)
+ } }
+}

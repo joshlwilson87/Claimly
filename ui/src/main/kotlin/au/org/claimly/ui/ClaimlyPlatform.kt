@@ -1,0 +1,14 @@
+package au.org.claimly.ui
+
+import android.net.Uri
+import au.org.claimly.contracts.ExportResult
+
+/** Optional host bridge. Lead owns FileProvider, URI grants and export resolution. */
+interface ClaimlyPlatform {
+    /** Return a writable content URI for a new private JPEG capture. */
+    suspend fun createCapture(): Uri
+    /** Idempotently remove temporary capture and revoke any grants. */
+    suspend fun releaseCapture(uri: Uri)
+    /** Resolve opaque export refs and launch the system share chooser. */
+    suspend fun shareExport(result: ExportResult)
+}

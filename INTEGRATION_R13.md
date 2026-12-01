@@ -1,0 +1,1 @@
+Prototype-first handover. Debug application ID isolated from production. CI uploads APK immediately after successful assembly, before additional verification. Added explicit Codex instructions and synthetic smoke test checklist. No Android compilation performed locally; no new financial code. Prioritize real build feedback over further speculative implementation.
