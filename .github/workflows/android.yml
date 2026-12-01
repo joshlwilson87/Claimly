@@ -27,8 +27,33 @@ jobs:
           name: claimly-debug
           path: app/build/outputs/apk/debug/*.apk
           if-no-files-found: error
-      - name: Additional verification (APK remains available if this fails)
-        run: gradle --no-daemon :app:assembleDebugAndroidTest :app:testDebugUnitTest :app:lintDebug
+      - name: Compile instrumentation and run JVM tests
+        id: instrumentation
+        run: gradle --no-daemon :app:assembleDebugAndroidTest :app:testDebugUnitTest
+      - name: Android lint
+        if: ${{ !cancelled() && steps.instrumentation.outcome != 'skipped' }}
+        run: gradle --no-daemon :app:lintDebug
+      - name: Enable emulator acceleration
+        if: ${{ !cancelled() && steps.instrumentation.outcome == 'success' }}
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' |
+            sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Run synthetic document tests and startup smoke test
+        if: ${{ !cancelled() && steps.instrumentation.outcome == 'success' }}
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          arch: x86_64
+          target: google_apis
+          disable-animations: true
+          script: |
+            adb install app/build/outputs/apk/debug/app-debug.apk
+            python3 scripts/check-android-launch.py
+            adb install app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            adb shell am instrument -w -r au.org.claimly.prototype.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/claimly-instrumentation.txt"
+            grep -F 'OK (' "$RUNNER_TEMP/claimly-instrumentation.txt"
   core:
     runs-on: ubuntu-latest
     timeout-minutes: 10

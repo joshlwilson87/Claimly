@@ -13,13 +13,19 @@ android {
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
     sourceSets {
-        getByName("main") {
-            java.srcDirs("src/main/kotlin", "../contracts", "../core", "../data", "../export", "../ui/src/main/kotlin", "../documents/src/main/kotlin")
-            java.exclude("**/tests/**", "**/*Test.kt", "**/build/**", "src/debug/**")
-            res.srcDir("../ui/src/main/res")
+        getByName("main").res.srcDir("../ui/src/main/res")
+        getByName("androidTest").assets.srcDir("../documents/tests/fixtures")
+    }
+}
+kotlin {
+    sourceSets {
+        getByName("main").kotlin.apply {
+            srcDirs("../contracts", "../core", "../data", "../export",
+                "../ui/src/main/kotlin", "../documents/src/main/kotlin")
+            exclude("**/tests/**", "**/*Test.kt")
         }
-        getByName("androidTest") { java.srcDir("../documents/src/androidTest/kotlin"); assets.srcDir("../documents/tests/fixtures") }
-        getByName("debug").java.srcDir("../ui/src/debug/kotlin")
+        getByName("androidTest").kotlin.srcDir("../documents/src/androidTest/kotlin")
+        getByName("debug").kotlin.srcDir("../ui/src/debug/kotlin")
     }
 }
 ksp { arg("room.schemaLocation", "$projectDir/schemas") }
