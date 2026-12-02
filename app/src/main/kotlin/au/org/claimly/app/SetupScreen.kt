@@ -14,6 +14,9 @@ import au.org.claimly.contracts.BatchKind
 import au.org.claimly.data.PrivateConfiguration
 import au.org.claimly.data.PrivateSettings
 import au.org.claimly.ui.ClaimlyTheme
+import au.org.claimly.ui.Panel
+import au.org.claimly.ui.PrimaryAction
+import au.org.claimly.ui.label
 import kotlinx.coroutines.*
 
 @Composable fun SetupScreen(configuration: PrivateConfiguration, onDone: () -> Unit) {
@@ -52,17 +55,37 @@ import kotlinx.coroutines.*
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.padding(24.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 Text("Private setup", style = MaterialTheme.typography.headlineMedium)
-                Text("Import blank claim templates. Remove historical entries and private information before importing.")
-                OutlinedTextField(percent, { percent = it }, label = { Text("Vehicle business use (%) — optional") }, enabled = !busy, singleLine = true)
-                Row { Checkbox(appLock, { appLock = it }, enabled = !busy); Text("Require device authentication when opening Claimly") }
-                Row { Checkbox(approved, { approved = it }, enabled = !busy); Text("I confirm the selected workbook is a blank approved template.") }
-                BatchKind.entries.forEach { target ->
-                    OutlinedButton(onClick = { kind = target; picker.launch(arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")) }, enabled = approved && !busy && settings != null) {
-                        Text("${if (target in available) "Replace" else "Import"} ${target.name} template")
+                Panel("Vehicle") {
+                    OutlinedTextField(
+                        percent, { percent = it }, label = { Text("Business use (%) · optional") },
+                        enabled = !busy, singleLine = true, modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                Panel("Privacy") {
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Checkbox(appLock, { appLock = it }, enabled = !busy)
+                        Text("Require device authentication when opening Claimly")
+                    }
+                }
+                Panel("Blank claim templates") {
+                    Text("Remove historical entries and private information before importing.")
+                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                        Checkbox(approved, { approved = it }, enabled = !busy)
+                        Text("I confirm the selected workbook is a blank approved template.")
+                    }
+                    BatchKind.entries.forEach { target ->
+                        OutlinedButton(
+                            onClick = {
+                                kind = target
+                                picker.launch(arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                            },
+                            enabled = approved && !busy && settings != null,
+                            modifier = Modifier.fillMaxWidth()
+                        ) { Text("${if (target in available) "Replace" else "Import"} ${target.label()} template") }
                     }
                 }
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                Button(enabled = !busy && settings != null, onClick = {
+                PrimaryAction("Continue to Claimly", !busy && settings != null) {
                     busy = true; error = null
                     scope.launch {
                         try {
@@ -72,7 +95,7 @@ import kotlinx.coroutines.*
                             onDone()
                         } catch (e: CancellationException) { throw e } catch (_: Exception) { error = "Could not save settings. Check the percentage and ensure device authentication is configured." } finally { busy = false }
                     }
-                }) { Text("Continue to Claimly") }
+                }
                 if (busy) CircularProgressIndicator()
             }
         }

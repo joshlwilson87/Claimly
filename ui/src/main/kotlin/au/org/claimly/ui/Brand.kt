@@ -42,27 +42,49 @@ private val Dark = darkColorScheme(primary=Color(0xFFE77B5B),onPrimary=Color(0xF
         }
     }
 }
-@Composable internal fun ClaimlyDashboard(invoices:List<Invoice>,batches:List<Batch>,busy:Boolean,onImport:()->Unit,onKind:(BatchKind)->Unit,onClaims:()->Unit){
-    Text("Dashboard",style=MaterialTheme.typography.headlineSmall)
-    Button(onClick=onImport,enabled=!busy,shape=RoundedCornerShape(16.dp),modifier=Modifier.fillMaxWidth().heightIn(min=64.dp)) { Text("Add receipt",style=MaterialTheme.typography.titleMedium); Spacer(Modifier.weight(1f)); Text("›") }
-    Row(horizontalArrangement=Arrangement.spacedBy(12.dp)) {
-        BatchKind.values().forEach { kind ->
-            val expenses=batches.filter{it.kind==kind && it.state==BatchState.DRAFT}.flatMap{it.expenses}
-            Card(onClick={onKind(kind)},modifier=Modifier.weight(1f),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)) {
-                Column(Modifier.padding(16.dp),verticalArrangement=Arrangement.spacedBy(8.dp)) {
-                    ClaimlyNavIcon("Claims")
-                    Text(if(kind==BatchKind.MDBA) "MDBA Claim" else "Reimbursement",style=MaterialTheme.typography.titleSmall)
-                    Text("${expenses.size} items",style=MaterialTheme.typography.bodySmall)
-                    Text(money(expenses.sumOf{it.grossCents}),style=MaterialTheme.typography.bodyMedium)
-                }
+@Composable
+internal fun ClaimlyDashboard(
+    invoices: List<Invoice>,
+    batches: List<Batch>,
+    busy: Boolean,
+    onImport: () -> Unit,
+    onScan: (() -> Unit)?,
+    onCreateClaim: () -> Unit,
+    onKind: (BatchKind) -> Unit,
+    onClaims: () -> Unit
+) {
+    Text("Dashboard", style = MaterialTheme.typography.headlineSmall)
+    Panel {
+        if (onScan != null) {
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ActionTile("Scan receipt", !busy, onScan, Modifier.weight(1f))
+                ActionTile("Import receipt", !busy, onImport, Modifier.weight(1f))
+            }
+        } else ActionTile("Import receipt", !busy, onImport, Modifier.fillMaxWidth())
+        PrimaryAction("Create new draft", !busy, onCreateClaim)
+    }
+    Panel("Draft activity") {
+        BatchKind.entries.forEach { kind ->
+            val drafts = batches.filter { it.kind == kind && it.state == BatchState.DRAFT }
+            OutlinedButton(onClick = { onKind(kind) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                Text("${kind.label()} · ${drafts.size} drafts · ${money(drafts.flatMap { it.expenses }.sumOf { it.grossCents })}")
             }
         }
     }
-    Text("Your claim activity",style=MaterialTheme.typography.titleMedium)
-    Card(Modifier.fillMaxWidth(),colors=CardDefaults.cardColors(containerColor=MaterialTheme.colorScheme.surface)) {
-        Row(Modifier.fillMaxWidth().padding(16.dp),horizontalArrangement=Arrangement.SpaceEvenly) {
-            listOf(invoices.size.toString() to "Receipts",batches.count{it.state==BatchState.DRAFT}.toString() to "Drafts",batches.count{it.state==BatchState.PAID}.toString() to "Paid").forEach{(value,label)->Column(horizontalAlignment=Alignment.CenterHorizontally){Text(value,style=MaterialTheme.typography.titleLarge);Text(label,style=MaterialTheme.typography.labelMedium)}}
+    Panel("Claim activity") {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceEvenly) {
+            val activity = listOf(
+                invoices.size to "Receipts",
+                batches.count { it.state == BatchState.DRAFT } to "Drafts",
+                batches.count { it.state == BatchState.PAID } to "Paid"
+            )
+            activity.forEach { (value, label) ->
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(value.toString(), style = MaterialTheme.typography.titleLarge)
+                    Text(label, style = MaterialTheme.typography.labelMedium)
+                }
+            }
         }
+        OutlinedButton(onClick = onClaims, enabled = !busy, modifier = Modifier.fillMaxWidth()) { Text("View all claims") }
     }
-    OutlinedButton(onClick=onClaims,modifier=Modifier.fillMaxWidth().heightIn(min=48.dp)){Text("View all claims")}
 }
