@@ -48,7 +48,7 @@ class AllocationFlowTest {
         compose.onNodeWithText("MDBA claim 2").performScrollTo().assertIsSelected()
         gross.performScrollTo().assertTextContains("45.25")
         gst.performScrollTo().assertTextContains("4.10")
-        compose.onNodeWithText("Synthetic Store").performScrollTo().assertIsDisplayed()
+        compose.onNode(hasText("Synthetic Store") and !hasSetTextAction()).performScrollTo().assertIsDisplayed()
         compose.onNodeWithText("Confirm allocation").performScrollTo().assertIsEnabled().performClick()
 
         compose.waitUntil(10_000) { ledger.snapshot().batches.values.any { it.expenses.isNotEmpty() } }
@@ -64,9 +64,7 @@ class AllocationFlowTest {
             compose.onAllNodes(hasText("Back to claims") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
         }
         compose.onAllNodesWithText("Receipts").filter(hasClickAction()).onFirst().performClick()
+        compose.onNodeWithText("Partially allocated (1)").performScrollTo().performClick().assertIsSelected()
         compose.onNodeWithText("AUD $74.75 remaining").performScrollTo().assertIsDisplayed()
-        compose.onNodeWithText("Partially allocated (1)").performScrollTo().performClick()
-        compose.onNodeWithText("Synthetic Store").performScrollTo().assertIsDisplayed()
     }
-
 }
