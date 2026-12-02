@@ -13,10 +13,11 @@ import java.util.concurrent.TimeUnit
 
 class ReminderWorker(context: Context, params: WorkerParameters): Worker(context,params) {
     override fun doWork(): Result {
-        val root = File(applicationContext.noBackupFilesDir,"claimly")
-        if (!File(root,"configuration/settings.enc").isFile) return Result.success()
         return try {
-            val envelope = EncryptedEnvelope(AndroidKeys.load("claimly-device-v1",false))
+            val location = StorageLocation.forApp(applicationContext)
+            val root = location.generations.active() ?: location.root
+            if (!File(root, "configuration/settings.enc").isFile) return Result.success()
+            val envelope = location.envelope
             val settings = PrivateConfiguration(File(root,"configuration"),envelope).settings()
             val manager = applicationContext.getSystemService(NotificationManager::class.java)
             if (!settings.remindersEnabled) { manager.cancel(1001); return Result.success() }

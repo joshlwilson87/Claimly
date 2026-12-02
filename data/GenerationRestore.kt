@@ -15,20 +15,32 @@ class GenerationRestore(private val root: File, private val crypto: EncryptedEnv
     }
     override fun stage(snapshot: FullSnapshot): StagedRestore {
         RestoreStore.validateLedger(snapshot.ledger)
+        return stage { dir ->
+            crypto.write(File(dir,"ledger.enc"),LedgerCodec.encode(snapshot.ledger),"generation:${dir.name}:ledger")
+            crypto.write(File(dir,"settings.enc"),snapshot.settings,"generation:${dir.name}:settings")
+            crypto.write(File(dir,"reminders.enc"),snapshot.reminders,"generation:${dir.name}:reminders")
+            snapshot.documents.forEach { (doc,bytes) ->
+                require(UUID.fromString(doc).toString()==doc)
+                crypto.write(File(dir,"documents/$doc.enc"),bytes,"document:$doc")
+            }
+        }
+    }
+
+    internal interface StagedGeneration : StagedRestore { val directory: File }
+
+    internal fun stage(prepare: (File) -> Unit): StagedGeneration {
         require(root.isDirectory || root.mkdirs())
         val id = UUID.randomUUID().toString()
         val dir = File(root,id)
         check(dir.mkdir())
         try {
-            crypto.write(File(dir,"ledger.enc"),LedgerCodec.encode(snapshot.ledger),"generation:$id:ledger")
-            crypto.write(File(dir,"settings.enc"),snapshot.settings,"generation:$id:settings")
-            crypto.write(File(dir,"reminders.enc"),snapshot.reminders,"generation:$id:reminders")
-            snapshot.documents.forEach { (doc,bytes) ->
-                require(UUID.fromString(doc).toString()==doc)
-                crypto.write(File(dir,"documents/$doc.enc"),bytes,"document:$doc")
-            }
-        } catch (e: Exception) { dir.deleteRecursively(); throw e }
-        return object: StagedRestore {
+            prepare(dir)
+        } catch (failure: Throwable) {
+            dir.deleteRecursively()
+            throw failure
+        }
+        return object : StagedGeneration {
+            override val directory = dir
             private var published=false
             private var closed=false
             override fun publish() {

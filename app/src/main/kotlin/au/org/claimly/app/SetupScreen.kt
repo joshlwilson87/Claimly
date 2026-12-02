@@ -11,15 +11,20 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import au.org.claimly.contracts.BatchKind
-import au.org.claimly.data.PrivateConfiguration
 import au.org.claimly.data.PrivateSettings
 import au.org.claimly.ui.ClaimlyTheme
 import au.org.claimly.ui.Panel
 import au.org.claimly.ui.PrimaryAction
 import au.org.claimly.ui.label
 import kotlinx.coroutines.*
+import java.io.InputStream
 
-@Composable fun SetupScreen(configuration: PrivateConfiguration, onDone: () -> Unit) {
+@Composable internal fun SetupScreen(
+    services: RuntimeServices,
+    restore: suspend (CharArray, () -> InputStream) -> Unit,
+    onDone: () -> Unit
+) {
+    val configuration = services.configuration
     val resolver = LocalContext.current.contentResolver
     val scope = rememberCoroutineScope()
     var settings by remember { mutableStateOf<PrivateSettings?>(null) }
@@ -31,9 +36,11 @@ import kotlinx.coroutines.*
     var available by remember { mutableStateOf(emptySet<BatchKind>()) }
     var busy by remember { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
+    var backupBusy by remember { mutableStateOf(false) }
+    val blocked = busy || backupBusy
     LaunchedEffect(configuration) {
         try {
-            val initial = withContext(Dispatchers.IO) { configuration.settings() to BatchKind.entries.filter(configuration::hasTemplate).toSet() }
+            val initial = services.access { configuration.settings() to BatchKind.entries.filter(configuration::hasTemplate).toSet() }
             appLock = initial.first.appLockEnabled; settings = initial.first; percent = initial.first.vehiclePercent.orEmpty(); available = initial.second
         } catch (e: CancellationException) { throw e } catch (_: Exception) { error = "Could not read private settings." } finally { busy = false }
     }
@@ -43,7 +50,7 @@ import kotlinx.coroutines.*
             busy = true; error = null
             scope.launch {
                 try {
-                    withContext(Dispatchers.IO) {
+                    services.access {
                         configuration.importTemplate(selected, requireNotNull(resolver.openInputStream(uri)), confirmed)
                     }
                     available = available + selected; approved = false
@@ -62,19 +69,19 @@ import kotlinx.coroutines.*
                     Panel("Vehicle") {
                         OutlinedTextField(
                             percent, { percent = it }, label = { Text("Business use (%) · optional") },
-                            enabled = !busy, singleLine = true, modifier = Modifier.fillMaxWidth()
+                            enabled = !blocked, singleLine = true, modifier = Modifier.fillMaxWidth()
                         )
                     }
                     Panel("Privacy") {
                         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                            Checkbox(appLock, { appLock = it }, enabled = !busy)
+                            Checkbox(appLock, { appLock = it }, enabled = !blocked)
                             Text("Require device authentication when opening Claimly")
                         }
                     }
                     Panel("Blank claim templates") {
                         Text("Remove historical entries and private information before importing.")
                         Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                            Checkbox(approved, { approved = it }, enabled = !busy)
+                            Checkbox(approved, { approved = it }, enabled = !blocked)
                             Text("I confirm the selected workbook is a blank approved template.")
                         }
                         BatchKind.entries.forEach { target ->
@@ -83,23 +90,24 @@ import kotlinx.coroutines.*
                                     kind = target
                                     picker.launch(arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
                                 },
-                                enabled = approved && !busy && settings != null,
+                                enabled = approved && !blocked && settings != null,
                                 modifier = Modifier.fillMaxWidth()
                             ) { Text("${if (target in available) "Replace" else "Import"} ${target.label()} template") }
                         }
                     }
+                    BackupPanel(services, restore, busy, onBusy = { backupBusy = it })
                     error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                     if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
                 HorizontalDivider()
                 Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
-                    PrimaryAction("Continue to Claimly", !busy && settings != null) {
+                    PrimaryAction("Continue to Claimly", !blocked && settings != null) {
                         busy = true; error = null
                         scope.launch {
                             try {
                                 if (appLock) require(DeviceAuthentication.available(context)) { "Device authentication unavailable" }
                                 val updated = requireNotNull(settings).copy(appLockEnabled = appLock, vehiclePercent = percent.trim().takeIf { it.isNotEmpty() }, setupCompleted = true)
-                                withContext(Dispatchers.IO) { configuration.save(updated) }
+                                services.access { configuration.save(updated) }
                                 onDone()
                             } catch (e: CancellationException) { throw e } catch (_: Exception) { error = "Could not save settings. Check the percentage and ensure device authentication is configured." } finally { busy = false }
                         }
