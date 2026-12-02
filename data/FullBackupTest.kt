@@ -10,5 +10,10 @@ fun main() {
  check(runCatching { FullBackup.decode(b,"incorrect-password".toCharArray()) }.isFailure)
  check(runCatching { FullBackup.encode(s.copy(documents=emptyMap()),pw) }.isFailure)
  b[b.lastIndex]=(b.last().toInt() xor 1).toByte(); check(runCatching { FullBackup.decode(b,pw) }.isFailure)
- println("7 full backup checks passed")
+ // Archive generated with the repository's original v1 implementation and synthetic data.
+ val legacy = java.util.Base64.getDecoder().decode("Q0xGAfraBRmQPBbapvhJDypGD5oBlYh178Fy09fl5urc2N+WTP68NLZBl7X5LhmTXO+IYhMVgGIQWj9tugkIVGkQvYOoCKF+gr7/1Jc/DKq4suM0gnuQQl0wvDDU6wgA8oOxot60nVO1oBNdoqR55KhAMidejq1/NG1oAKfr2/D20gyrbrnriSGkNok=")
+ val original = FullBackup.decode(legacy, pw)
+ check(original.ledger == LedgerState() && original.templates.isEmpty())
+ check(original.settings.contentEquals(byteArrayOf(4)) && original.reminders.contentEquals(byteArrayOf(5)))
+ println("9 full backup checks passed")
 }

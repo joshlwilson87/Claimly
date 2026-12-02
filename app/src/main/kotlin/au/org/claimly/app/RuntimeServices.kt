@@ -1,6 +1,8 @@
 package au.org.claimly.app
 
 import android.content.Context
+import android.system.Os
+import android.system.OsConstants
 import androidx.room.Room
 import androidx.room.RoomDatabase
 import au.org.claimly.contracts.BatchKind
@@ -105,6 +107,11 @@ class RuntimeServices private constructor(
             val replacement = openAt(context, location, staged.directory, lock)
             try {
                 prepareRuntime(replacement)
+                // Make staged directory entries durable before the pointer can refer to them.
+                staged.directory.walkBottomUp().filter(File::isDirectory).forEach(::syncDirectory)
+                syncDirectory(checkNotNull(staged.directory.parentFile))
+                syncDirectory(location.root)
+                syncDirectory(checkNotNull(location.root.parentFile))
                 coroutineContext.ensureActive()
                 staged.publish()
             } catch (failure: Throwable) {
@@ -114,12 +121,18 @@ class RuntimeServices private constructor(
 
             // No suspension between publication and the in-process handoff.
             active = false
+            runCatching { syncDirectory(checkNotNull(staged.directory.parentFile)) }
             try {
                 activate(replacement)
             } finally {
                 runCatching { close() }
             }
         }
+    }
+
+    private fun syncDirectory(directory: File) {
+        val descriptor = Os.open(directory.absolutePath, OsConstants.O_RDONLY or OsConstants.O_DIRECTORY, 0)
+        try { Os.fsync(descriptor) } finally { Os.close(descriptor) }
     }
 
     override fun close() {

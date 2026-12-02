@@ -3,6 +3,7 @@ package au.org.claimly.app
 import android.net.Uri
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -11,6 +12,7 @@ import androidx.compose.runtime.*
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import au.org.claimly.ui.Panel
@@ -141,11 +143,15 @@ private fun BackupPasswordDialog(restoring: Boolean, onDismiss: () -> Unit, onCo
                 )
                 OutlinedTextField(
                     password, { password = it }, label = { Text("Backup password") },
-                    visualTransformation = PasswordVisualTransformation(), singleLine = true
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    singleLine = true
                 )
                 if (!restoring) OutlinedTextField(
                     confirmation, { confirmation = it }, label = { Text("Confirm password") },
-                    visualTransformation = PasswordVisualTransformation(), singleLine = true
+                    visualTransformation = PasswordVisualTransformation(),
+                    keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                    singleLine = true
                 )
             }
         },
