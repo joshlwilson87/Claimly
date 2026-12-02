@@ -53,50 +53,58 @@ import kotlinx.coroutines.*
     }
     ClaimlyTheme {
         Surface(Modifier.fillMaxSize()) {
-            Column(Modifier.padding(24.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text("Private setup", style = MaterialTheme.typography.headlineMedium)
-                Panel("Vehicle") {
-                    OutlinedTextField(
-                        percent, { percent = it }, label = { Text("Business use (%) · optional") },
-                        enabled = !busy, singleLine = true, modifier = Modifier.fillMaxWidth()
-                    )
+            Column(Modifier.fillMaxSize().safeDrawingPadding()) {
+                Column(
+                    Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()).padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Text("Private setup", style = MaterialTheme.typography.headlineMedium)
+                    Panel("Vehicle") {
+                        OutlinedTextField(
+                            percent, { percent = it }, label = { Text("Business use (%) · optional") },
+                            enabled = !busy, singleLine = true, modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    Panel("Privacy") {
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Checkbox(appLock, { appLock = it }, enabled = !busy)
+                            Text("Require device authentication when opening Claimly")
+                        }
+                    }
+                    Panel("Blank claim templates") {
+                        Text("Remove historical entries and private information before importing.")
+                        Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                            Checkbox(approved, { approved = it }, enabled = !busy)
+                            Text("I confirm the selected workbook is a blank approved template.")
+                        }
+                        BatchKind.entries.forEach { target ->
+                            OutlinedButton(
+                                onClick = {
+                                    kind = target
+                                    picker.launch(arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
+                                },
+                                enabled = approved && !busy && settings != null,
+                                modifier = Modifier.fillMaxWidth()
+                            ) { Text("${if (target in available) "Replace" else "Import"} ${target.label()} template") }
+                        }
+                    }
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    if (busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 }
-                Panel("Privacy") {
-                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        Checkbox(appLock, { appLock = it }, enabled = !busy)
-                        Text("Require device authentication when opening Claimly")
+                HorizontalDivider()
+                Box(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
+                    PrimaryAction("Continue to Claimly", !busy && settings != null) {
+                        busy = true; error = null
+                        scope.launch {
+                            try {
+                                if (appLock) require(DeviceAuthentication.available(context)) { "Device authentication unavailable" }
+                                val updated = requireNotNull(settings).copy(appLockEnabled = appLock, vehiclePercent = percent.trim().takeIf { it.isNotEmpty() }, setupCompleted = true)
+                                withContext(Dispatchers.IO) { configuration.save(updated) }
+                                onDone()
+                            } catch (e: CancellationException) { throw e } catch (_: Exception) { error = "Could not save settings. Check the percentage and ensure device authentication is configured." } finally { busy = false }
+                        }
                     }
                 }
-                Panel("Blank claim templates") {
-                    Text("Remove historical entries and private information before importing.")
-                    Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
-                        Checkbox(approved, { approved = it }, enabled = !busy)
-                        Text("I confirm the selected workbook is a blank approved template.")
-                    }
-                    BatchKind.entries.forEach { target ->
-                        OutlinedButton(
-                            onClick = {
-                                kind = target
-                                picker.launch(arrayOf("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"))
-                            },
-                            enabled = approved && !busy && settings != null,
-                            modifier = Modifier.fillMaxWidth()
-                        ) { Text("${if (target in available) "Replace" else "Import"} ${target.label()} template") }
-                    }
-                }
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                PrimaryAction("Continue to Claimly", !busy && settings != null) {
-                    busy = true; error = null
-                    scope.launch {
-                        try {
-                            if (appLock) require(DeviceAuthentication.available(context)) { "Device authentication unavailable" }
-                            val updated = requireNotNull(settings).copy(appLockEnabled = appLock, vehiclePercent = percent.trim().takeIf { it.isNotEmpty() }, setupCompleted = true)
-                            withContext(Dispatchers.IO) { configuration.save(updated) }
-                            onDone()
-                        } catch (e: CancellationException) { throw e } catch (_: Exception) { error = "Could not save settings. Check the percentage and ensure device authentication is configured." } finally { busy = false }
-                    }
-                }
-                if (busy) CircularProgressIndicator()
             }
         }
     }
