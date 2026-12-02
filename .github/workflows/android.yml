@@ -22,17 +22,26 @@ jobs:
         with:
           gradle-version: '8.9'
       - run: gradle --no-daemon :app:assembleDebug
-      - uses: actions/upload-artifact@v4
-        with:
-          name: claimly-debug
-          path: app/build/outputs/apk/debug/*.apk
-          if-no-files-found: error
       - name: Compile instrumentation and run JVM tests
         id: instrumentation
         run: gradle --no-daemon :app:assembleDebugAndroidTest :app:testDebugUnitTest
       - name: Android lint
         if: ${{ !cancelled() && steps.instrumentation.outcome != 'skipped' }}
         run: gradle --no-daemon :app:lintDebug
+      - name: Prepare disposable-key APKs for upgrade verification
+        if: github.event_name != 'pull_request'
+        run: |
+          pair="$RUNNER_TEMP/claimly-upgrade"
+          bash scripts/build-android-upgrade-pair.sh 3 "$pair"
+          export CLAIMLY_KEYSTORE="$pair/test.p12"
+          export CLAIMLY_KEYSTORE_PASSWORD="$(openssl rand -hex 24)"
+          trap 'rm -f "$CLAIMLY_KEYSTORE"' EXIT
+          keytool -genkeypair -storetype PKCS12 -keystore "$CLAIMLY_KEYSTORE" -alias claimly \
+            -storepass:env CLAIMLY_KEYSTORE_PASSWORD -keyalg RSA -keysize 3072 -validity 1 -dname 'CN=Claimly emulator test'
+          export CLAIMLY_SIGNER_SHA256="$(keytool -exportcert -keystore "$CLAIMLY_KEYSTORE" \
+            -alias claimly -storepass:env CLAIMLY_KEYSTORE_PASSWORD | sha256sum | cut -d ' ' -f1)"
+          bash scripts/sign-android-apk.sh "$pair/previous-unsigned.apk" "$pair/previous.apk"
+          bash scripts/sign-android-apk.sh "$pair/next-unsigned.apk" "$pair/next.apk"
       - name: Enable emulator acceleration
         if: ${{ !cancelled() && steps.instrumentation.outcome == 'success' }}
         run: |
@@ -54,6 +63,7 @@ jobs:
             adb install app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk
             adb shell am instrument -w -r au.org.claimly.prototype.test/androidx.test.runner.AndroidJUnitRunner | tee "$RUNNER_TEMP/claimly-instrumentation.txt"
             grep -F 'OK (' "$RUNNER_TEMP/claimly-instrumentation.txt"
+            if [ -f "$RUNNER_TEMP/claimly-upgrade/next.apk" ]; then adb uninstall au.org.claimly.prototype && python3 scripts/check-android-launch.py "$RUNNER_TEMP/claimly-upgrade/previous.apk" "$RUNNER_TEMP/claimly-upgrade/next.apk"; fi
   core:
     runs-on: ubuntu-latest
     timeout-minutes: 10

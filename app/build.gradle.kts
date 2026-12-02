@@ -4,11 +4,27 @@ plugins {
     id("org.jetbrains.kotlin.plugin.compose") version "2.0.21"
     id("com.google.devtools.ksp") version "2.0.21-1.0.28"
 }
+val distributionVersion = providers.gradleProperty("claimlyVersionCode").map { value ->
+    require(value.toIntOrNull() in 2..2_100_000_000) { "claimlyVersionCode must be between 2 and 2100000000" }
+    value.toInt()
+}
+
 android {
     namespace = "au.org.claimly"
     compileSdk = 35
     defaultConfig { applicationId = "au.org.claimly"; minSdk = 26; targetSdk = 35; versionCode = 1; versionName = "0.1.0"; testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner" }
-    buildTypes { getByName("debug") { applicationIdSuffix = ".prototype"; versionNameSuffix = "-prototype" } }
+    buildTypes {
+        getByName("debug") {
+            applicationIdSuffix = ".prototype"
+            versionNameSuffix = "-prototype"
+        }
+        create("distribution") {
+            initWith(getByName("release"))
+            applicationIdSuffix = ".prototype"
+            versionNameSuffix = "-prototype"
+            matchingFallbacks += "release"
+        }
+    }
     buildFeatures { compose = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
@@ -17,6 +33,15 @@ android {
         getByName("androidTest").assets.srcDir("../documents/tests/fixtures")
     }
 }
+androidComponents {
+    onVariants(selector().withBuildType("distribution")) { variant ->
+        variant.outputs.forEach { output ->
+            output.versionCode.set(distributionVersion.orElse(2))
+            output.versionName.set(distributionVersion.orElse(2).map { "0.1.$it-prototype" })
+        }
+    }
+}
+
 kotlin {
     sourceSets {
         getByName("main").kotlin.apply {
