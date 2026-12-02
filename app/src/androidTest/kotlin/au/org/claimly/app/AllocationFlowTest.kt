@@ -28,6 +28,9 @@ class AllocationFlowTest {
             ClaimlyRoot(ledger, runtime.services.storage, runtime.documents.engine, runtime.services.configuration)
         }
 
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(hasText("Import receipt") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onAllNodesWithText("Receipts").filter(hasClickAction()).onFirst().performClick()
         compose.onNodeWithText("Allocate to claim").performScrollTo().performClick()
         compose.onNodeWithText("MDBA").performScrollTo().performClick()
@@ -39,6 +42,9 @@ class AllocationFlowTest {
         gst.performScrollTo().performTextReplacement("4.10")
 
         compose.onNodeWithText("Create new draft").performScrollTo().performClick()
+        compose.waitUntil(10_000) {
+            compose.onAllNodesWithText("MDBA claim 2").fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onNodeWithText("MDBA claim 2").performScrollTo().assertIsSelected()
         gross.performScrollTo().assertTextContains("45.25")
         gst.performScrollTo().assertTextContains("4.10")
@@ -48,15 +54,19 @@ class AllocationFlowTest {
         compose.waitUntil(10_000) { ledger.snapshot().batches.values.any { it.expenses.isNotEmpty() } }
         val snapshot = ledger.snapshot()
         assertEquals(invoice, snapshot.invoices.getValue(invoice.id))
-        assertEquals(emptyList<Any>(), snapshot.batches.getValue(existing.id).expenses)
+        assertEquals(0, snapshot.batches.getValue(existing.id).expenses.size)
         val saved = snapshot.batches.values.single { it.id != existing.id }.expenses.single()
         assertEquals(invoice.id, saved.invoiceId)
         assertEquals(ClaimKind.EMPLOYMENT, saved.kind)
         assertEquals(4525L, saved.grossCents)
         assertEquals(410L, saved.gstCents)
-        compose.onNodeWithText("Back to claims").performScrollTo().assertIsDisplayed()
+        compose.waitUntil(10_000) {
+            compose.onAllNodes(hasText("Back to claims") and isEnabled()).fetchSemanticsNodes().isNotEmpty()
+        }
         compose.onAllNodesWithText("Receipts").filter(hasClickAction()).onFirst().performClick()
         compose.onNodeWithText("AUD $74.75 remaining").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("Partially allocated (1)").performScrollTo().performClick()
+        compose.onNodeWithText("Synthetic Store").performScrollTo().assertIsDisplayed()
     }
 
 }

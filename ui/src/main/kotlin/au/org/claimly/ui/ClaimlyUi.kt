@@ -135,7 +135,21 @@ private fun ClaimlyHome(
     }
     if(discardDialog) AlertDialog(onDismissRequest={discardDialog=false},title={Text("Discard unsaved edits?")},text={Text("The original imported document is not deleted.")},confirmButton={TextButton(onClick={imported=null; selectedId=null; discardDialog=false}){Text("Discard")}},dismissButton={TextButton(onClick={discardDialog=false}){Text("Keep editing")}})
 
-    Scaffold(bottomBar={ NavigationBar { listOf("Home","Invoices","Claims","Settings").forEach { name -> NavigationBarItem(selected=tab==name,onClick={if(!busy && captureUri==null && imported==null && selectedId==null){tab=name; batchId=null; exported=null}},icon={ClaimlyNavIcon(name)},label={Text(when(name){"Home"->"Dashboard"; "Invoices"->"Receipts"; else->name})}) } } }) { padding ->
+    val canNavigate = !busy && captureUri == null && imported == null && selectedId == null
+    Scaffold(bottomBar = {
+        NavigationBar {
+            val destinations = listOf("Home" to "Dashboard", "Invoices" to "Receipts", "Claims" to "Claims", "Settings" to "Settings")
+            destinations.forEach { (destination, label) ->
+                NavigationBarItem(
+                    selected = tab == destination,
+                    enabled = canNavigate,
+                    onClick = { tab = destination; batchId = null; exported = null },
+                    icon = { ClaimlyNavIcon(destination) },
+                    label = { Text(label) }
+                )
+            }
+        }
+    }) { padding ->
         val screen = imported?.first?.id ?: selectedId ?: batchId ?: tab
         key(screen) {
             Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
@@ -179,13 +193,57 @@ private fun ClaimlyHome(
                         Text(active.amountSummary())
                     }
                     BatchSummary(active)
-                    active.expenses.forEach { e -> Panel(e.description) { Text(money(e.grossCents)); if(active.state==BatchState.DRAFT) OutlinedButton(enabled=!busy,onClick={confirm("Remove this expense from the batch? The original invoice remains available.") { actions.removeExpense(active.id,e.id); refresh() }}) {Text("Remove expense")} } }
-                    if(active.state==BatchState.DRAFT) PrimaryAction("Export claim", !busy && active.expenses.isNotEmpty()) { run { exported=actions.export(active.id); refresh() } }
-                    val target=when(active.state){BatchState.EXPORTED->BatchState.SUBMITTED; BatchState.SUBMITTED->BatchState.PAID; else->null}
-                    if(target!=null) Button(enabled=!busy,onClick={confirm("Mark this claim ${target.name.lowercase()}?") { actions.transition(active.id,target); refresh() }}) {Text("Mark ${target.name.lowercase()}")}
-                    if(active.state==BatchState.EXPORTED) OutlinedButton(enabled=!busy,onClick={confirm("Return this claim to draft? Review and export it again before submission.") { actions.transition(active.id,BatchState.DRAFT); exported=null; refresh() }}) {Text("Return to draft")}
-                    exported?.let { Text("Export created: ${it.workbooks.size} workbook(s), ${it.supportingPdfs.size} PDF(s)." ); if(platform!=null) OutlinedButton(enabled=!busy,onClick={run { platform.shareExport(it) }}) {Text("Share export")} else Text("Sharing requires integration.") }
-                    TextButton(enabled=!busy,onClick={batchId=null; exported=null}) {Text("Back to claims")}
+                    active.expenses.forEach { expense ->
+                        Panel(expense.description) {
+                            Text(money(expense.grossCents))
+                            if (active.state == BatchState.DRAFT) {
+                                OutlinedButton(enabled = !busy, onClick = {
+                                    confirm("Remove this expense from the batch? The original invoice remains available.") {
+                                        actions.removeExpense(active.id, expense.id)
+                                        refresh()
+                                    }
+                                }) { Text("Remove expense") }
+                            }
+                        }
+                    }
+                    if (active.state == BatchState.DRAFT) {
+                        PrimaryAction("Export claim", !busy && active.expenses.isNotEmpty()) {
+                            run { exported = actions.export(active.id); refresh() }
+                        }
+                    }
+                    val target = when (active.state) {
+                        BatchState.EXPORTED -> BatchState.SUBMITTED
+                        BatchState.SUBMITTED -> BatchState.PAID
+                        else -> null
+                    }
+                    if (target != null) {
+                        PrimaryAction("Mark ${target.name.lowercase()}", !busy) {
+                            confirm("Mark this claim ${target.name.lowercase()}?") {
+                                actions.transition(active.id, target)
+                                refresh()
+                            }
+                        }
+                    }
+                    if (active.state == BatchState.EXPORTED) {
+                        OutlinedButton(enabled = !busy, onClick = {
+                            confirm("Return this claim to draft? Review and export it again before submission.") {
+                                actions.transition(active.id, BatchState.DRAFT)
+                                exported = null
+                                refresh()
+                            }
+                        }) { Text("Return to draft") }
+                    }
+                    exported?.let { result ->
+                        Panel("Export created") {
+                            Text("${result.workbooks.size} workbook(s) · ${result.supportingPdfs.size} PDF(s)")
+                            if (platform != null) {
+                                OutlinedButton(enabled = !busy, onClick = { run { platform.shareExport(result) } }) {
+                                    Text("Share export")
+                                }
+                            } else Text("Sharing requires integration.")
+                        }
+                    }
+                    TextButton(enabled = !busy, onClick = { batchId = null; exported = null }) { Text("Back to claims") }
                 } else when(tab) {
                     "Home" -> ClaimlyDashboard(
                         invoices, batches, busy || captureUri != null, ::chooseImport,

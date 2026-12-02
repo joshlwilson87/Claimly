@@ -11,6 +11,8 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import au.org.claimly.ui.ClaimlyTheme
+import au.org.claimly.ui.Panel
+import au.org.claimly.ui.PrimaryAction
 
 object DeviceAuthentication {
     // Strong biometric + credential is unsupported on some pre-30 devices.
@@ -34,15 +36,24 @@ object DeviceAuthentication {
     ClaimlyTheme {
         Surface(Modifier.fillMaxSize()) {
             Column(Modifier.padding(24.dp), verticalArrangement = Arrangement.Center) {
-                Text("Claimly is locked", style = MaterialTheme.typography.headlineMedium)
-                Text("Use your device authentication to continue.")
-                error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
-                Button(enabled = !busy, onClick = {
-                    error = null
-                    if (!DeviceAuthentication.available(activity)) error = "Device authentication is unavailable. Restore your device screen lock or biometric settings."
-                    else try { busy = true; prompt.authenticate(DeviceAuthentication.promptInfo()) }
-                    catch (_: Exception) { busy = false; error = "Unable to start authentication." }
-                }) { Text("Unlock") }
+                Panel("Claimly is locked") {
+                    Text("Use your device authentication to continue.")
+                    error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    PrimaryAction("Unlock", !busy) {
+                        error = null
+                        if (!DeviceAuthentication.available(activity)) {
+                            error = "Device authentication is unavailable. Restore your device screen lock or biometric settings."
+                        } else {
+                            try {
+                                busy = true
+                                prompt.authenticate(DeviceAuthentication.promptInfo())
+                            } catch (_: Exception) {
+                                busy = false
+                                error = "Unable to start authentication."
+                            }
+                        }
+                    }
+                }
             }
         }
     }
