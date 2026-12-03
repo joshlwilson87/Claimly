@@ -29,6 +29,7 @@ class ClaimService(private val ledger: Ledger, private val storage: DocumentAcce
     override suspend fun accounts() = ledger.snapshot().accounts.toList()
     override suspend fun addAccount(name: String) = ledger.addAccount(name)
     override suspend fun transition(batchId: String, target: BatchState) = ledger.transition(batchId, target)
+    override suspend fun recordedExport(batchId: String): ExportResult? = ledger.snapshot().exports[batchId]
     override suspend fun export(batchId: String): ExportResult {
         val snapshot = ledger.snapshot()
         val batch = snapshot.batches.getValue(batchId)
