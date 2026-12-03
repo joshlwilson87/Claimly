@@ -28,6 +28,7 @@ interface ClaimActions {
     suspend fun saveExpense(batchId: String, expense: Expense)
     suspend fun removeExpense(batchId: String, expenseId: String)
     suspend fun preview(document: DocumentRef, page: Int, masks: List<PageRect>): ByteArray
+    suspend fun recordedExport(batchId: String): ExportResult? = null
     suspend fun export(batchId: String): ExportResult
     suspend fun transition(batchId: String, target: BatchState)
     suspend fun accounts(): List<String>
