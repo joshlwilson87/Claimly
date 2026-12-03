@@ -4,6 +4,8 @@ import android.net.Uri
 import au.org.claimly.contracts.ExportResult
 
 /** Optional host bridge. Lead owns FileProvider, URI grants and export resolution. */
+enum class ExportFileKind { WORKBOOK, SUPPORTING_PDF, ZIP }
+
 interface ClaimlyPlatform {
     /** Return a writable content URI for a new private JPEG capture. */
     suspend fun createCapture(): Uri
@@ -11,4 +13,5 @@ interface ClaimlyPlatform {
     suspend fun releaseCapture(uri: Uri)
     /** Resolve opaque export refs and launch the system share chooser. */
     suspend fun shareExport(result: ExportResult)
+    suspend fun saveExport(result: ExportResult, kind: ExportFileKind, index: Int, destination: Uri)
 }
