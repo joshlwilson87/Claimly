@@ -56,6 +56,19 @@ class AndroidPlatform(private val activity: Activity, private val storage: Docum
             }
         } catch (e: Throwable) { folder.deleteRecursively(); throw e }
     }
+    /** Destination must come from the user's CreateDocument picker. */
+    internal suspend fun saveExport(result: ExportResult, kind: ExportDownload.Kind,
+                                    index: Int, destination: Uri) = withContext(Dispatchers.IO) {
+        require(destination.scheme == "content")
+        require(isRecordedExport(result))
+        require(result.workbooks.isNotEmpty() && result.workbooks.size == result.supportingPdfs.size)
+        if (kind != ExportDownload.Kind.ZIP) require(index in result.workbooks.indices)
+        val output = checkNotNull(activity.contentResolver.openOutputStream(destination, "wt")) {
+            "Could not open the selected destination"
+        }
+        output.use { ExportDownload(storage, isRecordedExport).write(result, kind, index, it) }
+    }
+
     /** Invoke at cold start; never delete an active camera capture. */
     suspend fun pruneExpired(now: Long = System.currentTimeMillis()) = withContext(Dispatchers.IO) {
         listOf(captures, shares).forEach { root -> root.listFiles()?.forEach { file ->
