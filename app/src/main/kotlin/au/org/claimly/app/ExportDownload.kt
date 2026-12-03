@@ -12,7 +12,7 @@ internal class ExportDownload(
 ) {
     enum class Kind { WORKBOOK, SUPPORTING_PDF, ZIP }
 
-    fun write(result: ExportResult, kind: Kind, index: Int, destination: OutputStream) {
+    suspend fun write(result: ExportResult, kind: Kind, index: Int, destination: OutputStream) {
         require(isRecordedExport(result)) { "Only recorded exports can be saved" }
         require(result.workbooks.isNotEmpty() && result.workbooks.size == result.supportingPdfs.size)
         when (kind) {
