@@ -50,6 +50,46 @@ private fun ClaimlyHome(
     suspend fun refresh() { invoices=actions.invoices(); batches=actions.batches(); accounts=actions.accounts() }
     fun run(block:suspend ()->Unit) { if(busy) return; busy=true; error=null; scope.launch { try { block() } catch(e:kotlinx.coroutines.CancellationException) { throw e } catch(e:Exception) { error=e.message ?: "Operation failed" } finally { busy=false } } }
     LaunchedEffect(actions) { run { refresh() } }
+    // Persist the selection across rotation; resolve only the recorded batch export on return.
+    var downloadBatch by rememberSaveable { mutableStateOf<String?>(null) }
+    var downloadKind by rememberSaveable { mutableStateOf(ExportFileKind.ZIP.name) }
+    var downloadIndex by rememberSaveable { mutableIntStateOf(0) }
+    var savedNotice by remember { mutableStateOf(false) }
+    fun receiveDestination(uri: android.net.Uri?) {
+        val requestedBatch = downloadBatch
+        val kind = ExportFileKind.valueOf(downloadKind)
+        val index = downloadIndex
+        downloadBatch = null
+        if (uri != null && requestedBatch != null && platform != null) scope.launch {
+            while (busy) kotlinx.coroutines.delay(50)
+            run {
+                val result = actions.recordedExport(requestedBatch) ?: kotlin.error("Export no longer available")
+                platform.saveExport(result, kind, index, uri)
+                savedNotice = true
+            }
+        }
+    }
+    val zipPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip"), ::receiveDestination)
+    val workbookPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"), ::receiveDestination)
+    val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf"), ::receiveDestination)
+    fun chooseDownload(id: String, name: String, kind: ExportFileKind, index: Int = 0) {
+        if (busy || downloadBatch != null) return
+        savedNotice = false
+        downloadBatch = id
+        downloadKind = kind.name
+        downloadIndex = index
+        val stem = name.replace(Regex("[^A-Za-z0-9_-]+"), "-").trim('-').ifBlank { "Claim" }
+        try {
+            when (kind) {
+                ExportFileKind.ZIP -> zipPicker.launch("$stem.zip")
+                ExportFileKind.WORKBOOK -> workbookPicker.launch("$stem-${index + 1}.xlsx")
+                ExportFileKind.SUPPORTING_PDF -> pdfPicker.launch("$stem-supporting-${index + 1}.pdf")
+            }
+        } catch (_: Exception) {
+            downloadBatch = null
+            error = "Could not open the file picker"
+        }
+    }
     suspend fun importUri(uri: android.net.Uri, mime: String) {
         val ref=withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.use { actions.importDocument(mime,it) } ?: kotlin.error("Cannot open document") }
         pendingExtraction=ref
@@ -117,6 +157,14 @@ private fun ClaimlyHome(
     var receiptQuery by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("") }
     var receiptStatus by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(ReceiptStatus.ALL.name) }
     val active=batches.firstOrNull { it.id==batchId }
+    LaunchedEffect(active?.id, active?.state) {
+        val batch = active
+        if (batch != null && batch.state != BatchState.DRAFT) {
+            try { exported = actions.recordedExport(batch.id) }
+            catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) { error = "Could not load recorded export" }
+        } else exported = null
+    }
     val allocations = remember(invoices, batches) { receiptAllocations(invoices, batches) }
     val names = remember(batches) { batchNames(batches) }
     var discardDialog by remember { mutableStateOf(false) }
@@ -155,6 +203,7 @@ private fun ClaimlyHome(
             Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
                 ClaimlyBrandHeader()
                 if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
+                if(savedNotice) Text("Export saved to device")
                 error?.let { Text(it,color=MaterialTheme.colorScheme.error); OutlinedButton(onClick={run { refresh() }},enabled=!busy){Text("Refresh")} }
                 if(pendingExtraction!=null && imported==null && !busy) {
                     Button(onClick={run { val ref=pendingExtraction!!; imported=ref to actions.extract(ref); pendingExtraction=null }}) {Text("Retry extraction")}
@@ -234,9 +283,20 @@ private fun ClaimlyHome(
                         }) { Text("Return to draft") }
                     }
                     exported?.let { result ->
-                        Panel("Export created") {
+                        Panel("Export files") {
                             Text("${result.workbooks.size} workbook(s) · ${result.supportingPdfs.size} PDF(s)")
                             if (platform != null) {
+                                PrimaryAction("Save to device (ZIP)", !busy && downloadBatch == null) {
+                                    chooseDownload(active.id, names.getValue(active.id), ExportFileKind.ZIP)
+                                }
+                                result.workbooks.indices.forEach { index ->
+                                    OutlinedButton(enabled = !busy && downloadBatch == null, onClick = {
+                                        chooseDownload(active.id, names.getValue(active.id), ExportFileKind.WORKBOOK, index)
+                                    }) { Text("Save spreadsheet ${index + 1}") }
+                                    OutlinedButton(enabled = !busy && downloadBatch == null, onClick = {
+                                        chooseDownload(active.id, names.getValue(active.id), ExportFileKind.SUPPORTING_PDF, index)
+                                    }) { Text("Save supporting PDF ${index + 1}") }
+                                }
                                 OutlinedButton(enabled = !busy, onClick = { run { platform.shareExport(result) } }) {
                                     Text("Share export")
                                 }
