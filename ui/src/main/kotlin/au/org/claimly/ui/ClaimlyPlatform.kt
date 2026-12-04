@@ -1,12 +1,16 @@
 package au.org.claimly.ui
 
 import android.net.Uri
+import android.content.Intent
+import au.org.claimly.contracts.DocumentRef
 import au.org.claimly.contracts.ExportResult
 
 /** Optional host bridge. Lead owns FileProvider, URI grants and export resolution. */
 enum class ExportFileKind { WORKBOOK, SUPPORTING_PDF, ZIP }
 
 interface ClaimlyPlatform {
+    fun longReceiptIntent(): Intent? = null
+    fun longReceiptResult(data: Intent?): DocumentRef? = null
     /** Return a writable content URI for a new private JPEG capture. */
     suspend fun createCapture(): Uri
     /** Idempotently remove temporary capture and revoke any grants. */

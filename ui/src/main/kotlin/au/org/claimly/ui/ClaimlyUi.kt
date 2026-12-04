@@ -1,5 +1,9 @@
 package au.org.claimly.ui
 
+import android.Manifest
+import android.app.Activity
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.*
@@ -41,7 +45,7 @@ private fun ClaimlyHome(
     var tab by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("Home") }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
-    var pendingExtraction by remember { mutableStateOf<DocumentRef?>(null) }
+    var pendingId by rememberSaveable { mutableStateOf<String?>(null) }
     var imported by remember { mutableStateOf<Pair<DocumentRef,Extraction>?>(null) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     val selected = invoices.firstOrNull { it.id == selectedId }
@@ -92,9 +96,8 @@ private fun ClaimlyHome(
     }
     suspend fun importUri(uri: android.net.Uri, mime: String) {
         val ref=withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.use { actions.importDocument(mime,it) } ?: kotlin.error("Cannot open document") }
-        pendingExtraction=ref
+        pendingId=ref.id
         imported=ref to actions.extract(ref)
-        pendingExtraction=null
     }
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if(uri!=null) scope.launch {
@@ -131,6 +134,40 @@ private fun ClaimlyHome(
             }
         }
     }
+    val cameraPermission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) scanReceipt() else error = "Camera permission was denied. You can still import an image or PDF."
+    }
+    val longCapture = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        if (result.resultCode == Activity.RESULT_OK) platform?.longReceiptResult(result.data)?.let { ref ->
+            pendingId = ref.id
+            scope.launch {
+                while (busy) kotlinx.coroutines.delay(50)
+                run { imported = ref to actions.extract(ref) }
+            }
+        }
+    }
+    var captureMenu by rememberSaveable { mutableStateOf(false) }
+    if (captureMenu) AlertDialog(
+        onDismissRequest = { captureMenu = false },
+        title = { Text("Add receipt") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                ActionTile("Standard camera", true, {
+                    captureMenu = false
+                    if (ContextCompat.checkSelfPermission(context, Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED) scanReceipt()
+                    else cameraPermission.launch(Manifest.permission.CAMERA)
+                }, Modifier.fillMaxWidth())
+                platform?.longReceiptIntent()?.let { intent ->
+                    ActionTile("Long receipt", true, {
+                        captureMenu = false
+                        longCapture.launch(intent)
+                    }, Modifier.fillMaxWidth())
+                }
+                ActionTile("Import image or PDF", true, { captureMenu = false; chooseImport() }, Modifier.fillMaxWidth())
+            }
+        },
+        confirmButton = { TextButton(onClick = { captureMenu = false }) { Text("Cancel") } }
+    )
     fun createDraft(kind: BatchKind, onCreated: (Batch) -> Unit) = run {
         val draft = actions.createBatch(kind)
         batches = batches + draft
@@ -181,7 +218,7 @@ private fun ClaimlyHome(
             else -> tab = "Home"
         }
     }
-    if(discardDialog) AlertDialog(onDismissRequest={discardDialog=false},title={Text("Discard unsaved edits?")},text={Text("The original imported document is not deleted.")},confirmButton={TextButton(onClick={imported=null; selectedId=null; discardDialog=false}){Text("Discard")}},dismissButton={TextButton(onClick={discardDialog=false}){Text("Keep editing")}})
+    if(discardDialog) AlertDialog(onDismissRequest={discardDialog=false},title={Text("Discard unsaved edits?")},text={Text("The original imported document is not deleted.")},confirmButton={TextButton(onClick={imported=null; pendingId=null; selectedId=null; discardDialog=false}){Text("Discard")}},dismissButton={TextButton(onClick={discardDialog=false}){Text("Keep editing")}})
 
     val canNavigate = !busy && captureUri == null && imported == null && selectedId == null
     Scaffold(bottomBar = {
@@ -205,9 +242,9 @@ private fun ClaimlyHome(
                 if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if(savedNotice) Text("Export saved to device")
                 error?.let { Text(it,color=MaterialTheme.colorScheme.error); OutlinedButton(onClick={run { refresh() }},enabled=!busy){Text("Refresh")} }
-                if(pendingExtraction!=null && imported==null && !busy) {
-                    Button(onClick={run { val ref=pendingExtraction!!; imported=ref to actions.extract(ref); pendingExtraction=null }}) {Text("Retry extraction")}
-                    TextButton(onClick={pendingExtraction=null}) {Text("Dismiss failed extraction")}
+                if(pendingId!=null && imported==null && !busy) {
+                    Button(onClick={run { val ref=DocumentRef(requireNotNull(pendingId)); imported=ref to actions.extract(ref) }}) {Text("Retry extraction")}
+                    TextButton(onClick={pendingId=null}) {Text("Dismiss failed extraction")}
                 }
                 if(imported!=null) {
                     val (ref, extraction)=imported!!
@@ -216,6 +253,7 @@ private fun ClaimlyHome(
                             actions.saveInvoice(invoice)
                             invoices = invoices + invoice
                             imported = null
+                            pendingId = null
                             tab = "Invoices"
                             if (allocate) selectedId = invoice.id
                         }
@@ -307,7 +345,7 @@ private fun ClaimlyHome(
                 } else when(tab) {
                     "Home" -> ClaimlyDashboard(
                         invoices, batches, busy || captureUri != null, ::chooseImport,
-                        if (platform != null) ::scanReceipt else null, { draftDialog = true },
+                        if (platform != null) ({ captureMenu = true }) else null, { draftDialog = true },
                         { kind ->
                             tab = "Claims"
                             batchId = batches.lastOrNull { it.kind == kind && it.state == BatchState.DRAFT }?.id
@@ -316,7 +354,7 @@ private fun ClaimlyHome(
                     "Invoices" -> ReceiptList(
                         invoices, allocations, receiptQuery, ReceiptStatus.valueOf(receiptStatus),
                         busy || captureUri != null, { receiptQuery = it }, { receiptStatus = it.name }, ::chooseImport,
-                        if (platform != null) ::scanReceipt else null, { selectedId = it.id }
+                        if (platform != null) ({ captureMenu = true }) else null, { selectedId = it.id }
                     )
                     "Claims" -> ClaimsList(batches, names, busy, { draftDialog = true }) {
                         batchId = it.id

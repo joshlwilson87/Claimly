@@ -16,6 +16,10 @@ import java.util.UUID
 /** Only persisted export results may be shared. No original document paths are exposed. */
 class AndroidPlatform(private val activity: Activity, private val storage: DocumentAccess,
                       private val isRecordedExport: (ExportResult) -> Boolean): ClaimlyPlatform {
+    override fun longReceiptIntent() = Intent(activity, LongReceiptActivity::class.java)
+    override fun longReceiptResult(data: Intent?): DocumentRef? =
+        data?.getStringExtra(LongReceiptActivity.DOCUMENT_ID)?.let(::DocumentRef)
+
     private val authority = activity.packageName + ".files"
     private val captures = File(activity.cacheDir, "claimly-capture")
     private val shares = File(activity.cacheDir, "claimly-share")
