@@ -25,10 +25,10 @@ fun main() {
     check(parsed.items.single { it.description.contains("Discount") }.let { it.adjustment && it.grossCents == -200L })
     check(parsed.warnings.none { it.contains("not reconcile") })
 
-    val third = rows(2, "Subtotal 66.00", "Total 64.00", "GST 5.82", "EFTPOS 64.00", "Thank you")
+    val third = rows(2, "Subtotal 66.00", "Total 64.00", "GST 5.82", "EFTPOS 64.00", "Thank you", "Keep this receipt")
     val multi = SectionOverlap.reconcile(listOf(first, second, third))
     check(!multi.uncertain && multi.lines.count { it.text == "Total 64.00" } == 1)
-    check(multi.lines.last().text == "Thank you")
+    check(multi.lines.last().text == "Keep this receipt")
     val distorted = second.mapIndexed { index, line ->
         if (index != 1) line else line.copy(regions = line.regions.map { it.copy(top = .48, bottom = .52) })
     }
