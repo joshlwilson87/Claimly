@@ -249,7 +249,7 @@ private fun ClaimlyHome(
                 }
                 if(imported!=null) {
                     val (ref, extraction)=imported!!
-                    InvoiceReview(actions, ref, extraction, busy, onCancel = { discardDialog = true }) { invoice, items, allocate ->
+                    InvoiceReview(actions, ref, extraction, platform?.receiptAi, busy, onCancel = { discardDialog = true }) { invoice, items, allocate ->
                         run {
                             actions.saveReviewedInvoice(invoice, items)
                             invoices = invoices + invoice
@@ -376,7 +376,7 @@ private fun ClaimlyHome(
                                 run { actions.addAccount(name.trim()); name = ""; refresh() }
                             }
                         }
-                        Panel("Coming later") { Text("Reports, reminders and backup") }
+                        platform?.receiptAi?.let { AiSettings(it) }
                     }
                 }
             }
@@ -392,6 +392,7 @@ private fun InvoiceReview(
     actions: ClaimActions,
     ref: DocumentRef,
     extraction: Extraction,
+    ai: ReceiptAi?,
     busy: Boolean,
     onCancel: () -> Unit,
     onSave: (Invoice, List<ReviewedReceiptItem>, Boolean) -> Unit
@@ -456,6 +457,12 @@ private fun InvoiceReview(
                 payment.takeIf { it.isNotBlank() }
             ).forEach { Text(it) }
         }
+    }
+    if (ai != null) AiReceiptControls(ai, extraction) { suggestion ->
+        suggestion.merchant?.let { merchant = it }
+        suggestion.totalCents?.let { gross = decimal(it) }
+        suggestion.gstCents?.let { gst = decimal(it) }
+        items = items.map { row -> suggestion.categories[row.id]?.let { row.copy(suggestion = it.name) } ?: row }
     }
     ReviewItems(items, saveItems, { saveItems = it }, { items = it }, extraction.items.size > MAX_REVIEW_LINES)
     val selectedLines = if (saveItems) items.filter { it.included } else emptyList()

@@ -22,7 +22,7 @@ internal class ReceiptCaptureDraft(root: File, private val crypto: EncryptedEnve
         return File(directory, "$id.enc")
     }
 
-    fun load(): List<String> {
+    fun load(): List<String> = synchronized(draftLock) {
         if (!manifest.exists()) return emptyList()
         val ids = crypto.read(manifest, "receipt-capture-order").decodeToString().lineSequence().filter(String::isNotBlank).toList()
         require(ids.size <= SectionPdf.MAX_SECTIONS && ids.distinct().size == ids.size)
@@ -32,7 +32,7 @@ internal class ReceiptCaptureDraft(root: File, private val crypto: EncryptedEnve
         return ids
     }
 
-    fun capture(file: File, current: List<String>, replacing: Int?): List<String> {
+    fun capture(file: File, current: List<String>, replacing: Int?): List<String> = synchronized(draftLock) {
         val id = UUID.randomUUID().toString()
         val bytes = file.inputStream().use { crypto.bounded(it, MAX_JPEG_BYTES) }
         try {
@@ -50,11 +50,11 @@ internal class ReceiptCaptureDraft(root: File, private val crypto: EncryptedEnve
         } finally { bytes.fill(0) }
     }
 
-    fun update(ids: List<String>) {
+    fun update(ids: List<String>) = synchronized(draftLock) {
         crypto.write(manifest, ids.joinToString("\n").encodeToByteArray(), "receipt-capture-order")
     }
 
-    fun remove(ids: List<String>, index: Int): List<String> {
+    fun remove(ids: List<String>, index: Int): List<String> = synchronized(draftLock) {
         val next = ids.toMutableList()
         val removed = next.removeAt(index)
         update(next)
@@ -62,7 +62,7 @@ internal class ReceiptCaptureDraft(root: File, private val crypto: EncryptedEnve
         return next
     }
 
-    fun clear() { directory.deleteRecursively() }
+    fun clear() = synchronized(draftLock) { directory.deleteRecursively() }
 
     fun thumbnail(id: String, edge: Int): Bitmap {
         val bytes = crypto.read(image(id), "receipt-capture:$id")
@@ -102,6 +102,7 @@ internal class ReceiptCaptureDraft(root: File, private val crypto: EncryptedEnve
     }
 
     companion object {
+        private val draftLock = Any()
         private const val MAX_JPEG_BYTES = 10 * 1024 * 1024
         private const val MAX_DRAFT_BYTES = 24L * 1024 * 1024
         fun open(context: Context) = ReceiptCaptureDraft(

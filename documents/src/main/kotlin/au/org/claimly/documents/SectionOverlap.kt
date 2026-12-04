@@ -8,6 +8,24 @@ internal object SectionOverlap {
     private fun normalized(line: ReceiptLine) =
         line.text.trim().lowercase(Locale.ROOT).replace(Regex("\\s+"), " ")
 
+    private fun aligned(left: List<ReceiptLine>, right: List<ReceiptLine>): Boolean {
+        fun centers(lines: List<ReceiptLine>): List<Double> = lines.mapNotNull { line ->
+            line.regions.firstOrNull()?.let { (it.top + it.bottom) / 2 }
+        }
+        val from = centers(left)
+        val to = centers(right)
+        if (from.size != left.size || to.size != right.size) return false
+        val fromHeight = from.last() - from.first()
+        val toHeight = to.last() - to.first()
+        if (fromHeight < .035 || toHeight < .035) return false
+        val scale = toHeight / fromHeight
+        if (scale !in .55..1.8) return false
+        return from.indices.all { index ->
+            val shifted = (from[index] - from.first()) * scale + to.first()
+            kotlin.math.abs(shifted - to[index]) <= .055
+        }
+    }
+
     fun reconcile(pages: List<List<ReceiptLine>>): Result {
         val result = mutableListOf<ReceiptLine>()
         var previous = emptyList<ReceiptLine>()
@@ -23,7 +41,7 @@ internal object SectionOverlap {
                 val context = suffix.count { line ->
                     line.any(Char::isLetter) && left.count { it == line } == 1 && right.count { it == line } == 1
                 }
-                context >= 2 &&
+                context >= 2 && aligned(previous.takeLast(count), page.take(count)) &&
                     previous.lastOrNull()?.regions?.lastOrNull()?.bottom?.let { it > .48 } == true &&
                     page.firstOrNull()?.regions?.firstOrNull()?.top?.let { it < .52 } == true
             }

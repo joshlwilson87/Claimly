@@ -16,6 +16,7 @@ import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.itemsIndexed
@@ -24,6 +25,7 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -57,7 +59,10 @@ class LongReceiptActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         permitted = checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED
-        preview = PreviewView(this).apply { scaleType = PreviewView.ScaleType.FILL_CENTER }
+        preview = PreviewView(this).apply {
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+        }
         lifecycleScope.launch {
             try {
                 val restored = withContext(Dispatchers.IO) {
@@ -182,6 +187,12 @@ class LongReceiptActivity : ComponentActivity() {
                 Box(Modifier.weight(1f).fillMaxWidth()) {
                     if (permitted && !review) {
                         AndroidView({ preview }, Modifier.fillMaxSize())
+                        Box(Modifier.fillMaxSize().pointerInput(boundCamera) {
+                            detectTapGestures { point ->
+                                val target = preview.meteringPointFactory.createPoint(point.x, point.y)
+                                boundCamera?.cameraControl?.startFocusAndMetering(FocusMeteringAction.Builder(target).build())
+                            }
+                        })
                         Box(Modifier.fillMaxWidth(.72f).fillMaxHeight(.84f).align(Alignment.Center)
                             .border(2.dp, MaterialTheme.colorScheme.primary))
                         sections.lastOrNull()?.takeIf { replacement == null }?.let { id ->

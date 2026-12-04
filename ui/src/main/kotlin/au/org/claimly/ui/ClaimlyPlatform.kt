@@ -9,6 +9,7 @@ import au.org.claimly.contracts.ExportResult
 enum class ExportFileKind { WORKBOOK, SUPPORTING_PDF, ZIP }
 
 interface ClaimlyPlatform {
+    val receiptAi: ReceiptAi? get() = null
     fun longReceiptIntent(): Intent? = null
     fun longReceiptResult(data: Intent?): DocumentRef? = null
     /** Return a writable content URI for a new private JPEG capture. */

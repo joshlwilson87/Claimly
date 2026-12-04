@@ -13,3 +13,9 @@ kotlinc -language-version 2.0 contracts/*.kt core/Finance.kt \
 for suite in FullBackupTest GenerationRestoreTest RestoreActivationTest BackupCollectionTest; do
   java -cp "$work/backup.jar" "au.org.claimly.data.${suite}Kt"
 done
+receipt_sources=documents/src/main/kotlin/au/org/claimly/documents
+kotlinc -language-version 2.0 contracts/*.kt core/Finance.kt \
+  data/{Ledger,LedgerCodec,EncryptedStorage,FullBackup,Restore}.kt \
+  "$receipt_sources"/{ReceiptParser,ReceiptIntelligence,SectionOverlap}.kt documents/tests/SmartReceiptTest.kt \
+  -include-runtime -d "$work/smart-receipt.jar"
+java -jar "$work/smart-receipt.jar"
