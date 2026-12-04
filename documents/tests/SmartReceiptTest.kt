@@ -36,6 +36,11 @@ fun main() {
     check(uncertain.warnings.any { "quantity and unit price" in it } && uncertain.warnings.any { "do not reconcile" in it })
     check(uncertain.items.first().suggestedKind == ClaimKind.EMPLOYMENT)
 
+    val exempt = LocalReceiptIntelligence.interpret(rows(0, "Synthetic Grocer", "2026-11-24",
+        "Bread 5.00", "Refund 2.00 CR", "Total 3.00", "GST-free sale"), emptyList())
+    check(exempt.dates.single().value == "2026-11-24" && exempt.taxes.single().value == 0L)
+    check(exempt.items.any { it.adjustment && it.grossCents == -200L })
+
     val ledger = Ledger(MemoryLedger())
     val receipt = Invoice("receipt", DocumentRef("demo"), "Store", "2026-11-24", 6400, 582, parsed.details)
     val items = parsed.items.map {

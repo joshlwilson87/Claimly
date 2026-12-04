@@ -231,10 +231,11 @@ class LongReceiptActivity : ComponentActivity() {
                     val selected = replacement
                     if (selected != null && selected in sections.indices) {
                         val thumbnail = sectionImage(sections[selected], 120)
-                        val lowDetail by produceState(false, thumbnail) {
-                            value = thumbnail?.let { withContext(Dispatchers.Default) { lowDetail(it) } } ?: false
+                        var needsFocusReview by remember(thumbnail) { mutableStateOf(false) }
+                        LaunchedEffect(thumbnail) {
+                            needsFocusReview = thumbnail?.let { withContext(Dispatchers.Default) { lowDetail(it) } } ?: false
                         }
-                        if (lowDetail) Text("Low detail detected. Check focus and lighting.")
+                        if (needsFocusReview) Text("Low detail detected. Check focus and lighting.")
                         Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                             TextButton(enabled = !busy && selected > 0, onClick = { move(selected, -1) }) { Text("Earlier") }
                             TextButton(enabled = !busy && selected < sections.lastIndex, onClick = { move(selected, 1) }) { Text("Later") }
@@ -292,9 +293,9 @@ class LongReceiptActivity : ComponentActivity() {
     }
 
     @Composable private fun sectionImage(id: String, edge: Int): Bitmap? {
-        val image by produceState<Bitmap?>(null, id, edge) {
-            value = null
-            value = withContext(Dispatchers.IO) { runCatching { draft.thumbnail(id, edge) }.getOrNull() }
+        var image by remember(id, edge) { mutableStateOf<Bitmap?>(null) }
+        LaunchedEffect(id, edge) {
+            image = withContext(Dispatchers.IO) { runCatching { draft.thumbnail(id, edge) }.getOrNull() }
         }
         return image
     }

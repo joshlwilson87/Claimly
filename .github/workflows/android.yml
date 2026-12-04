@@ -27,7 +27,12 @@ jobs:
         run: gradle --no-daemon :app:assembleDebugAndroidTest :app:testDebugUnitTest
       - name: Android lint
         if: ${{ !cancelled() && steps.instrumentation.outcome != 'skipped' }}
-        run: gradle --no-daemon :app:lintDebug
+        run: |
+          gradle --no-daemon :app:lintDebug || {
+            report=app/build/intermediates/lint_intermediate_text_report/debug/lintReportDebug/lint-results-debug.txt
+            if [[ -f "$report" ]]; then grep -A 3 'Error:' "$report" || true; fi
+            exit 1
+          }
       - name: Prepare disposable-key APKs for upgrade verification
         if: github.event_name != 'pull_request'
         run: |
