@@ -9,6 +9,6 @@ fun main(){
  check(LedgerCodec.decode(LedgerCodec.encode(LedgerState()))==LedgerState())
  check(runCatching{LedgerCodec.decode(bytes.copyOf(bytes.size-1))}.isFailure)
  check(runCatching{LedgerCodec.decode(bytes+byteArrayOf(0))}.isFailure)
- check(runCatching{LedgerCodec.decode(bytes.clone().also{it[7]=2})}.isFailure)
+ check(runCatching{LedgerCodec.decode(bytes.clone().also{it[7]=127})}.isFailure)
  println("5 codec checks passed")
 }

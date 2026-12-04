@@ -7,6 +7,8 @@ import android.graphics.Paint
 import android.graphics.pdf.PdfRenderer
 import android.os.ParcelFileDescriptor
 import androidx.test.platform.app.InstrumentationRegistry
+import au.org.claimly.contracts.PageRect
+import au.org.claimly.contracts.SupportingEntry
 import au.org.claimly.contracts.DocumentAccess
 import au.org.claimly.contracts.DocumentRef
 import au.org.claimly.data.EncryptedEnvelope
@@ -46,9 +48,14 @@ class LongReceiptTest {
             PdfRenderer(ParcelFileDescriptor.open(pdf, ParcelFileDescriptor.MODE_READ_ONLY)).use { renderer ->
                 assertEquals(2, renderer.pageCount)
             }
+            val support = File(directory, "supporting.pdf")
             val access = object : DocumentAccess {
                 override suspend fun read(ref: DocumentRef): InputStream = pdf.inputStream()
-                override suspend fun store(mimeType: String, input: InputStream): DocumentRef = error("Unexpected write")
+                override suspend fun store(mimeType: String, input: InputStream): DocumentRef {
+                    assertEquals("application/pdf", mimeType)
+                    support.outputStream().use { input.copyTo(it) }
+                    return DocumentRef("support")
+                }
             }
             MlKitRecognizer().use { recognizer ->
                 val engine = AndroidDocumentEngine(access, directory, recognizer)
@@ -56,6 +63,20 @@ class LongReceiptTest {
                 assertTrue(extraction.totals.any { it.value == 3000L })
                 assertTrue(extraction.taxes.any { it.value == 273L })
                 assertEquals(1, extraction.items.count { it.description.contains("COFFEE", ignoreCase = true) })
+                assertEquals(DocumentRef("support"), engine.compileSupportingPdf(listOf(
+                    SupportingEntry(DocumentRef("synthetic"), "1", "Synthetic", 3000, 273,
+                        listOf(PageRect(0, 0.0, 0.0, 1.0, 1.0)))
+                )))
+                PdfRenderer(ParcelFileDescriptor.open(support, ParcelFileDescriptor.MODE_READ_ONLY)).use { renderer ->
+                    assertEquals(2, renderer.pageCount)
+                    renderer.openPage(0).use { page ->
+                        val sample = Bitmap.createBitmap(595, 842, Bitmap.Config.ARGB_8888)
+                        try {
+                            page.render(sample, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                            assertEquals(Color.BLACK, sample.getPixel(297, 335))
+                        } finally { sample.recycle() }
+                    }
+                }
             }
             assertEquals(first, reopened.remove(all, 1))
             assertEquals(first, reopened.load())

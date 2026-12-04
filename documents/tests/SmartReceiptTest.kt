@@ -25,6 +25,15 @@ fun main() {
     check(parsed.items.single { it.description.contains("Discount") }.let { it.adjustment && it.grossCents == -200L })
     check(parsed.warnings.none { it.contains("not reconcile") })
 
+    val third = rows(2, "Subtotal 66.00", "Total 64.00", "GST 5.82", "EFTPOS 64.00", "Thank you")
+    val multi = SectionOverlap.reconcile(listOf(first, second, third))
+    check(!multi.uncertain && multi.lines.count { it.text == "Total 64.00" } == 1)
+    check(multi.lines.last().text == "Thank you")
+    val distorted = second.mapIndexed { index, line ->
+        if (index != 1) line else line.copy(regions = line.regions.map { it.copy(top = .48, bottom = .52) })
+    }
+    check(SectionOverlap.reconcile(listOf(first, distorted)).uncertain)
+
     val repeated = SectionOverlap.reconcile(listOf(rows(0, "Coffee 6.00", "Coffee 6.00", "Coffee 6.00"),
         rows(1, "Coffee 6.00", "Coffee 6.00", "Coffee 6.00")))
     check(repeated.uncertain && repeated.lines.size == 6)

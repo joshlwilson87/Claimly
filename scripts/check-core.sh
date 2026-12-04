@@ -15,7 +15,11 @@ for suite in FullBackupTest GenerationRestoreTest RestoreActivationTest BackupCo
 done
 receipt_sources=documents/src/main/kotlin/au/org/claimly/documents
 kotlinc -language-version 2.0 contracts/*.kt core/Finance.kt \
-  data/{Ledger,LedgerCodec,EncryptedStorage,FullBackup,Restore}.kt \
-  "$receipt_sources"/{ReceiptParser,ReceiptIntelligence,SectionOverlap}.kt documents/tests/SmartReceiptTest.kt \
+  data/{Ledger,LedgerCodec,EncryptedStorage,FullBackup,Restore,CodecTest,LedgerTest}.kt \
+  "$receipt_sources"/{ReceiptParser,ReceiptIntelligence,SectionOverlap,MaskGeometry,RasterPdfWriter,DocumentLimits,TemporaryDocuments,ReadingOrder,EmbeddedTextPolicy,RenderSizing,ReceiptTiles,RegionOcrPlan}.kt \
+  documents/tests/{ParserTest,Revision*Test,SmartReceiptTest}.kt \
   -include-runtime -d "$work/smart-receipt.jar"
-java -jar "$work/smart-receipt.jar"
+java -cp "$work/smart-receipt.jar" au.org.claimly.documents.SmartReceiptTestKt
+java -cp "$work/smart-receipt.jar" au.org.claimly.data.CodecTestKt
+java -cp "$work/smart-receipt.jar" au.org.claimly.data.LedgerTestKt
+java -cp "$work/smart-receipt.jar" ParserTestKt
