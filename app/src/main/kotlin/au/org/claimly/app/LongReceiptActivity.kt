@@ -277,7 +277,7 @@ class LongReceiptActivity : ComponentActivity() {
                     cancel = false
                     busy = true
                     lifecycleScope.launch {
-                        if (ready) withContext(Dispatchers.IO) { draft.clear() }
+                        if (::draft.isInitialized) withContext(Dispatchers.IO) { draft.clear() }
                         finish()
                     }
                 }) { Text("Discard sections") }

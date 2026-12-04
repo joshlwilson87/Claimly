@@ -45,12 +45,17 @@ class BackupRestoreTest {
             source.access {
                 configuration(source, settings, mdbaTemplate, expenseTemplate)
                 val ref = source.storage.store("application/pdf", originalPdf.inputStream())
-                val invoice = Invoice("receipt", ref, "Synthetic supplier", "2026-01-08", 2200, 200)
-                source.ledger.saveInvoice(invoice)
+                val invoice = Invoice("receipt", ref, "Synthetic supplier", "2026-01-08", 2200, 200,
+                    ReceiptDetails("51824753556", "SYNTHETIC-1", 2200, "eftpos"))
+                source.ledger.saveReviewedInvoice(invoice, listOf(
+                    InvoiceItem(invoice.id, "line-a", 1100, 100, "Synthetic expense", "2", "5.50"),
+                    InvoiceItem(invoice.id, "line-b", 660, 60, "Synthetic reimbursement")
+                ))
                 source.ledger.addAccount("Synthetic account")
                 val claim = source.ledger.createBatch(BatchKind.MDBA)
                 source.ledger.saveExpense(claim.id, Expense("expense", invoice.id, ClaimKind.EMPLOYMENT,
-                    invoice.date, "Synthetic expense", 1100, 100, null, null))
+                    invoice.date, "Synthetic expense", 1100, 100, null, null,
+                    allocations = listOf(Allocation("line-a", 1100, 100))))
                 val draft = source.ledger.createBatch(BatchKind.REIMBURSEMENT)
                 source.ledger.saveExpense(draft.id, Expense("reimbursement", invoice.id, ClaimKind.REIMBURSEMENT,
                     invoice.date, "Synthetic reimbursement", 660, 60, "Synthetic account", null))

@@ -47,8 +47,8 @@ fun main() {
     RestoreStore.validateLedger(snapshot)
     val claim = ledger.createBatch(BatchKind.MDBA)
     val item = items.first { it.description == "Coffee" }
-    val expense = Expense("one", receipt.id, ClaimKind.EMPLOYMENT, receipt.date, "Coffee", 600, null, null, null,
-        allocations = listOf(Allocation(item.id, 600, null)))
+    val expense = Expense("one", receipt.id, ClaimKind.EMPLOYMENT, receipt.date, "Coffee", 600, 0, null, null,
+        allocations = listOf(Allocation(item.id, 600, 0)))
     ledger.saveExpense(claim.id, expense)
     check(runCatching { ledger.saveExpense(claim.id, expense.copy(id = "duplicate")) }.isFailure)
     check(runCatching { ledger.saveExpense(claim.id, expense.copy(id = "mismatch", grossCents = 500)) }.isFailure)

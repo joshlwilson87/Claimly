@@ -50,11 +50,12 @@ internal fun ExpenseEditor(
         catch (_: Exception) { receiptItems = emptyList() }
     }
     var selectedItems by rememberSaveable(invoice.id) { mutableStateOf(arrayListOf<String>()) }
+    var confirmZeroGst by rememberSaveable(invoice.id) { mutableStateOf(false) }
     val picked = receiptItems.filter { it.item.id in selectedItems && it.remainingGross > 0 }
     val pickedGross = picked.fold(java.math.BigInteger.ZERO) { value, item -> value + item.remainingGross.toBigInteger() }
     val pickedGst = picked.fold(java.math.BigInteger.ZERO) { value, item -> value + (item.remainingGst ?: 0).toBigInteger() }
     val allocationGross = if (picked.isEmpty()) gross else pickedGross.toBigDecimal().movePointLeft(2).toPlainString()
-    val allocationGst = if (picked.isEmpty()) gst else if (picked.none { it.remainingGst != null }) "" else
+    val allocationGst = if (picked.isEmpty()) gst else if (picked.any { it.remainingGst == null } && !confirmZeroGst) "" else
         pickedGst.toBigDecimal().movePointLeft(2).toPlainString()
     val allocationDescription = picked.joinToString(", ") { it.item.description.ifBlank { invoice.merchant } }
         .take(240).ifBlank { description }
@@ -110,6 +111,7 @@ internal fun ExpenseEditor(
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Checkbox(row.item.id in selectedItems, { checked ->
                     selectedItems = ArrayList(if (checked) selectedItems + row.item.id else selectedItems - row.item.id)
+                    confirmZeroGst = false
                 }, enabled = !busy)
                 Text("${row.item.description.ifBlank { "Receipt item" }} · ${money(row.remainingGross)}")
             }
@@ -118,7 +120,14 @@ internal fun ExpenseEditor(
             TextButton(enabled = current > 0, onClick = { page = current - 1 }) { Text("Previous items") }
             TextButton(enabled = current < last, onClick = { page = current + 1 }) { Text("Next items") }
         }
-        if (picked.isNotEmpty()) TextButton(onClick = { selectedItems = arrayListOf() }) { Text("Use a manual amount") }
+        if (picked.isNotEmpty()) {
+            if (picked.any { it.remainingGst == null }) Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Checkbox(confirmZeroGst, { confirmZeroGst = it }, enabled = !busy)
+                Text("I verified zero GST for the selected items with missing GST")
+            }
+            TextButton(onClick = { selectedItems = arrayListOf(); confirmZeroGst = false }) { Text("Use a manual amount") }
+            if (pickedGross < invoice.grossCents.toBigInteger()) Text("Review the original and redact unrelated private details before export.")
+        }
         val itemNames = picked.joinToString(" ") { it.item.description }
         val hints = accounts.filter { candidate ->
             Regex("\\b" + Regex.escape(candidate) + "\\b", RegexOption.IGNORE_CASE).containsMatchIn(itemNames)
@@ -152,7 +161,9 @@ internal fun ExpenseEditor(
             UUID.randomUUID().toString(), invoice.id, kind, invoice.date, allocationDescription.trim(),
             requireNotNull(cents(allocationGross)), cents(allocationGst), account.takeIf { kind == ClaimKind.REIMBURSEMENT },
             percent.takeIf { kind == ClaimKind.VEHICLE },
-            allocations = picked.map { Allocation(it.item.id, it.remainingGross, it.remainingGst) }, masks = masks
+            allocations = picked.map {
+                Allocation(it.item.id, it.remainingGross, it.remainingGst ?: if (confirmZeroGst) 0L else null)
+            }, masks = masks
         ))
     }
     TextButton(enabled = !busy, onClick = onCancel) { Text("Cancel") }

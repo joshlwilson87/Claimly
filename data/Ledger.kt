@@ -68,10 +68,6 @@ class Ledger(private val store: LedgerStore) {
         val b = s.batches.getValue(batchId); require(b.state == BatchState.DRAFT)
         require((b.kind == BatchKind.REIMBURSEMENT) == (expense.kind == ClaimKind.REIMBURSEMENT))
         require(expense.kind != ClaimKind.REIMBURSEMENT || expense.account in s.accounts)
-        if (expense.allocations.isNotEmpty()) {
-            require(Finance.sum(expense.allocations.map { it.grossCents }) == expense.grossCents)
-            require(Finance.sum(expense.allocations.map { it.gstCents ?: 0 }) == (expense.gstCents ?: 0))
-        }
         require(s.batches.values.none { it.id != batchId && it.expenses.any { e -> e.id == expense.id } })
         val updated = b.copy(expenses = b.expenses.filterNot { it.id == expense.id } + expense.copy(allocations = expense.allocations.toList(), masks = expense.masks.toList()))
         val batches = s.batches + (batchId to updated)
