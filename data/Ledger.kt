@@ -6,7 +6,11 @@ import java.time.LocalDate
 import java.util.UUID
 
 /** Transactional domain layer. Store implementations must serialize writes and roll back on failure. */
-data class InvoiceItem(val invoiceId: String, val id: String, val gross: Long, val gst: Long?)
+data class InvoiceItem(
+    val invoiceId: String, val id: String, val gross: Long, val gst: Long?,
+    val description: String = "", val quantity: String? = null, val unitPrice: String? = null,
+    val adjustment: Boolean = false
+)
 data class LedgerState(val invoices: Map<String, Invoice> = emptyMap(), val batches: Map<String, Batch> = emptyMap(), val items: List<InvoiceItem> = emptyList(), val exports: Map<String, ExportResult> = emptyMap(), val accounts: Set<String> = setOf("General", "Youth", "Production", "QuHACKK"))
 interface LedgerStore {
     fun read(): LedgerState
@@ -23,6 +27,9 @@ class Ledger(private val store: LedgerStore) {
     private fun validatedInvoice(s: LedgerState, invoice: Invoice): LedgerState {
         require(invoice.id.isNotBlank() && invoice.document.id.isNotBlank() && invoice.merchant.isNotBlank())
         LocalDate.parse(invoice.date)
+        invoice.details.abn?.let { require(it.matches(Regex("[0-9]{11}"))) }
+        invoice.details.number?.let { require(it.length in 1..80) }
+        invoice.details.paymentMethod?.let { require(it in setOf("eftpos", "visa", "mastercard", "amex", "credit card", "debit card", "cash", "paypal")) }
         val existing = s.invoices[invoice.id]
         require(existing == null || existing == invoice) { "Invoice is immutable" }
         require(s.invoices.values.none { it.id != invoice.id && it.document == invoice.document }) { "Duplicate document" }
@@ -36,8 +43,16 @@ class Ledger(private val store: LedgerStore) {
         if (previous == items) return s
         require(s.batches.values.flatMap { it.expenses }.none { it.invoiceId == invoiceId })
         require(items.map { it.id }.distinct().size == items.size)
-        require(items.all { it.invoiceId == invoiceId && it.id.isNotBlank() && it.gross > 0 && (it.gst == null || it.gst in 0..it.gross) })
-        require(Finance.sum(items.map { it.gross }) <= invoice.grossCents)
+        require(items.all {
+            it.invoiceId == invoiceId && it.id.isNotBlank() && it.description.length <= 240 &&
+                (if (it.adjustment) it.gross != 0L && it.gst == null
+                 else it.gross > 0 && (it.gst == null || it.gst in 0..it.gross)) &&
+                listOfNotNull(it.quantity, it.unitPrice).all { number ->
+                    number.length <= 24 && number.toBigDecimalOrNull()?.signum() == 1
+                }
+        })
+        val net = items.fold(java.math.BigInteger.ZERO) { amount, item -> amount + item.gross.toBigInteger() }
+        require(net <= invoice.grossCents.toBigInteger()) { "Reviewed items exceed the receipt total" }
         invoice.gstCents?.let { require(Finance.sum(items.map { it.gst ?: 0 }) <= it) }
         return s.copy(items = s.items.filterNot { it.invoiceId == invoiceId } + items)
     }
@@ -53,6 +68,10 @@ class Ledger(private val store: LedgerStore) {
         val b = s.batches.getValue(batchId); require(b.state == BatchState.DRAFT)
         require((b.kind == BatchKind.REIMBURSEMENT) == (expense.kind == ClaimKind.REIMBURSEMENT))
         require(expense.kind != ClaimKind.REIMBURSEMENT || expense.account in s.accounts)
+        if (expense.allocations.isNotEmpty()) {
+            require(Finance.sum(expense.allocations.map { it.grossCents }) == expense.grossCents)
+            require(Finance.sum(expense.allocations.map { it.gstCents ?: 0 }) == (expense.gstCents ?: 0))
+        }
         require(s.batches.values.none { it.id != batchId && it.expenses.any { e -> e.id == expense.id } })
         val updated = b.copy(expenses = b.expenses.filterNot { it.id == expense.id } + expense.copy(allocations = expense.allocations.toList(), masks = expense.masks.toList()))
         val batches = s.batches + (batchId to updated)
@@ -62,6 +81,7 @@ class Ledger(private val store: LedgerStore) {
         require(invoice.gstCents != null || all.none { (it.gstCents ?: 0) > 0 }) { "Confirm invoice GST first" }
         all.flatMap { it.allocations }.groupBy { it.itemId }.forEach { (id, allocations) ->
             val item = s.items.single { it.invoiceId == invoice.id && it.id == id }
+            require(!item.adjustment)
             require(Finance.sum(allocations.map { it.grossCents }) <= item.gross)
             require(Finance.sum(allocations.map { it.gstCents ?: 0 }) <= (item.gst ?: 0))
         }

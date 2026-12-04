@@ -2,6 +2,7 @@ package au.org.claimly.core
 
 import au.org.claimly.contracts.*
 import au.org.claimly.data.Ledger
+import au.org.claimly.data.InvoiceItem
 import au.org.claimly.export.*
 import java.io.InputStream
 
@@ -18,6 +19,23 @@ class ClaimService(private val ledger: Ledger, private val storage: DocumentAcce
     }
     override suspend fun extract(document: DocumentRef) = documents.extract(document)
     override suspend fun saveInvoice(invoice: Invoice) = ledger.saveInvoice(invoice)
+    override suspend fun saveReviewedInvoice(invoice: Invoice, items: List<ReviewedReceiptItem>) =
+        ledger.saveReviewedInvoice(invoice, items.map {
+            InvoiceItem(invoice.id, it.id, it.grossCents, it.gstCents, it.description, it.quantity, it.unitPrice, it.adjustment)
+        })
+    override suspend fun receiptItems(invoiceId: String): List<AllocatableReceiptItem> {
+        val snapshot = ledger.snapshot()
+        val allocated = snapshot.batches.values.flatMap { it.expenses }.filter { it.invoiceId == invoiceId }
+            .flatMap { it.allocations }.groupBy { it.itemId }
+        return snapshot.items.filter { it.invoiceId == invoiceId && !it.adjustment }.map { item ->
+            val prior = allocated[item.id].orEmpty()
+            AllocatableReceiptItem(
+                ReviewedReceiptItem(item.id, item.description, item.gross, item.gst, item.quantity, item.unitPrice),
+                item.gross - prior.sumOf { it.grossCents },
+                item.gst?.minus(prior.sumOf { it.gstCents ?: 0 })
+            )
+        }
+    }
     override suspend fun invoices() = ledger.snapshot().invoices.values.toList()
     override suspend fun batches() = ledger.snapshot().batches.values.toList()
     override suspend fun createBatch(kind: BatchKind) = ledger.createBatch(kind)

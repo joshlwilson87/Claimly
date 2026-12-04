@@ -32,6 +32,7 @@ class RestoreStore(private val file: File, private val envelope: EncryptedEnvelo
                 require(i.gstCents != null || es.none { (it.gstCents ?: 0)>0 })
                 es.flatMap { it.allocations }.groupBy { it.itemId }.forEach { (id,a) ->
                     val item = s.items.single { it.invoiceId == i.id && it.id == id }
+                    require(!item.adjustment)
                     require(Finance.sum(a.map { it.grossCents }) <= item.gross)
                     require(Finance.sum(a.map { it.gstCents ?: 0 }) <= (item.gst ?: 0))
                 }

@@ -8,9 +8,15 @@ data class PageRect(val page: Int, val left: Double, val top: Double, val right:
     init { require(page >= 0 && left >= 0 && top >= 0 && right <= 1 && bottom <= 1 && left < right && top < bottom) }
 }
 data class Candidate<T>(val value: T, val regions: List<PageRect> = emptyList())
-data class ItemCandidate(val id: String, val description: String, val grossCents: Long, val gstCents: Long?, val regions: List<PageRect>, val adjustment: Boolean = false)
-data class Extraction(val totals: List<Candidate<Long>>, val taxes: List<Candidate<Long>>, val dates: List<Candidate<String>>, val merchants: List<Candidate<String>>, val items: List<ItemCandidate>, val warnings: List<String>)
-data class Invoice(val id: String, val document: DocumentRef, val merchant: String, val date: String, val grossCents: Long, val gstCents: Long?)
+data class ItemCandidate(val id: String, val description: String, val grossCents: Long, val gstCents: Long?, val regions: List<PageRect>, val adjustment: Boolean = false, val quantity: String? = null, val unitPrice: String? = null, val suggestedKind: ClaimKind? = null)
+data class ReceiptDetails(val abn: String? = null, val number: String? = null, val subtotalCents: Long? = null, val paymentMethod: String? = null)
+data class Extraction(val totals: List<Candidate<Long>>, val taxes: List<Candidate<Long>>, val dates: List<Candidate<String>>, val merchants: List<Candidate<String>>, val items: List<ItemCandidate>, val warnings: List<String>, val details: ReceiptDetails = ReceiptDetails())
+data class Invoice(val id: String, val document: DocumentRef, val merchant: String, val date: String, val grossCents: Long, val gstCents: Long?, val details: ReceiptDetails = ReceiptDetails())
+data class ReviewedReceiptItem(
+    val id: String, val description: String, val grossCents: Long, val gstCents: Long?,
+    val quantity: String? = null, val unitPrice: String? = null, val adjustment: Boolean = false
+)
+data class AllocatableReceiptItem(val item: ReviewedReceiptItem, val remainingGross: Long, val remainingGst: Long?)
 data class Allocation(val itemId: String, val grossCents: Long, val gstCents: Long?)
 data class Expense(val id: String, val invoiceId: String, val kind: ClaimKind, val date: String, val description: String, val grossCents: Long, val gstCents: Long?, val account: String?, val businessPercent: String?, val allocations: List<Allocation> = emptyList(), val masks: List<PageRect> = emptyList())
 data class Batch(val id: String, val kind: BatchKind, val state: BatchState, val expenses: List<Expense>)
@@ -22,6 +28,11 @@ interface ClaimActions {
     suspend fun importDocument(mimeType: String, input: java.io.InputStream): DocumentRef
     suspend fun extract(document: DocumentRef): Extraction
     suspend fun saveInvoice(invoice: Invoice)
+    suspend fun saveReviewedInvoice(invoice: Invoice, items: List<ReviewedReceiptItem>) {
+        require(items.isEmpty())
+        saveInvoice(invoice)
+    }
+    suspend fun receiptItems(invoiceId: String): List<AllocatableReceiptItem> = emptyList()
     suspend fun invoices(): List<Invoice>
     suspend fun batches(): List<Batch>
     suspend fun createBatch(kind: BatchKind): Batch

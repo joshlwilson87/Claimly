@@ -43,6 +43,22 @@ internal fun ExpenseEditor(
     )) { mutableStateOf(emptyList<PageRect>()) }
     var showPreview by rememberSaveable(invoice.id) { mutableStateOf(false) }
 
+    var receiptItems by remember(invoice.id) { mutableStateOf(emptyList<AllocatableReceiptItem>()) }
+    LaunchedEffect(actions, invoice.id) {
+        try { receiptItems = actions.receiptItems(invoice.id) }
+        catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled }
+        catch (_: Exception) { receiptItems = emptyList() }
+    }
+    var selectedItems by rememberSaveable(invoice.id) { mutableStateOf(arrayListOf<String>()) }
+    val picked = receiptItems.filter { it.item.id in selectedItems && it.remainingGross > 0 }
+    val pickedGross = picked.fold(java.math.BigInteger.ZERO) { value, item -> value + item.remainingGross.toBigInteger() }
+    val pickedGst = picked.fold(java.math.BigInteger.ZERO) { value, item -> value + (item.remainingGst ?: 0).toBigInteger() }
+    val allocationGross = if (picked.isEmpty()) gross else pickedGross.toBigDecimal().movePointLeft(2).toPlainString()
+    val allocationGst = if (picked.isEmpty()) gst else if (picked.none { it.remainingGst != null }) "" else
+        pickedGst.toBigDecimal().movePointLeft(2).toPlainString()
+    val allocationDescription = picked.joinToString(", ") { it.item.description.ifBlank { invoice.merchant } }
+        .take(240).ifBlank { description }
+
     val visibleDrafts = drafts.filter { it.kind == claimType }
     val preferred = if (claimType == BatchKind.REIMBURSEMENT) reimbursementDraft else mdbaDraft
     val selected = visibleDrafts.firstOrNull { it.id == preferred } ?: visibleDrafts.firstOrNull()
@@ -85,10 +101,34 @@ internal fun ExpenseEditor(
             }
         }
     }
+    val availableItems = receiptItems.filter { it.remainingGross > 0 }
+    if (availableItems.isNotEmpty()) Panel("Select receipt items") {
+        var page by rememberSaveable(invoice.id) { mutableIntStateOf(0) }
+        val last = availableItems.lastIndex / 12
+        val current = page.coerceIn(0, last)
+        availableItems.drop(current * 12).take(12).forEach { row ->
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Checkbox(row.item.id in selectedItems, { checked ->
+                    selectedItems = ArrayList(if (checked) selectedItems + row.item.id else selectedItems - row.item.id)
+                }, enabled = !busy)
+                Text("${row.item.description.ifBlank { "Receipt item" }} · ${money(row.remainingGross)}")
+            }
+        }
+        if (last > 0) Row {
+            TextButton(enabled = current > 0, onClick = { page = current - 1 }) { Text("Previous items") }
+            TextButton(enabled = current < last, onClick = { page = current + 1 }) { Text("Next items") }
+        }
+        if (picked.isNotEmpty()) TextButton(onClick = { selectedItems = arrayListOf() }) { Text("Use a manual amount") }
+        val itemNames = picked.joinToString(" ") { it.item.description }
+        val hints = accounts.filter { candidate ->
+            Regex("\\b" + Regex.escape(candidate) + "\\b", RegexOption.IGNORE_CASE).containsMatchIn(itemNames)
+        }
+        hints.singleOrNull()?.let { Text("Possible reimbursement account: $it") }
+    }
     Panel("Allocation details") {
-        Field("Description", description, { description = it })
-        Field("Claim gross (AUD)", gross, { gross = it })
-        Field("Allocated invoice GST (AUD)", gst, { gst = it })
+        Field("Description", allocationDescription, { description = it }, picked.isEmpty())
+        Field("Claim gross (AUD)", allocationGross, { gross = it }, picked.isEmpty())
+        Field("Allocated invoice GST (AUD)", allocationGst, { gst = it }, picked.isEmpty())
     }
     if (claimType == BatchKind.MDBA) Panel("MDBA category") {
         Column(Modifier.selectableGroup(), verticalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -105,13 +145,14 @@ internal fun ExpenseEditor(
             accounts.forEach { name -> ChoiceTile(name, account == name, !busy, { account = name }) }
         }
     }
-    val issues = expenseIssues(invoice, remaining, selected, kind, description, gross, gst, account, accounts, percent)
+    val issues = expenseIssues(invoice, remaining, selected, kind, allocationDescription, allocationGross, allocationGst, account, accounts, percent)
     ValidationMessages(issues)
     PrimaryAction("Confirm allocation", !busy && issues.isEmpty()) {
         onSave(requireNotNull(selected).id, Expense(
-            UUID.randomUUID().toString(), invoice.id, kind, invoice.date, description.trim(),
-            requireNotNull(cents(gross)), cents(gst), account.takeIf { kind == ClaimKind.REIMBURSEMENT },
-            percent.takeIf { kind == ClaimKind.VEHICLE }, masks = masks
+            UUID.randomUUID().toString(), invoice.id, kind, invoice.date, allocationDescription.trim(),
+            requireNotNull(cents(allocationGross)), cents(allocationGst), account.takeIf { kind == ClaimKind.REIMBURSEMENT },
+            percent.takeIf { kind == ClaimKind.VEHICLE },
+            allocations = picked.map { Allocation(it.item.id, it.remainingGross, it.remainingGst) }, masks = masks
         ))
     }
     TextButton(enabled = !busy, onClick = onCancel) { Text("Cancel") }

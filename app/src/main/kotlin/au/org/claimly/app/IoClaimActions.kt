@@ -11,6 +11,9 @@ class IoClaimActions(private val delegate: ClaimActions, private val services: R
  override suspend fun importDocument(mimeType:String,input:InputStream)=call{delegate.importDocument(mimeType,input)}
  override suspend fun extract(document:DocumentRef)=call{delegate.extract(document)}
  override suspend fun saveInvoice(invoice:Invoice)=call{delegate.saveInvoice(invoice)}
+ override suspend fun saveReviewedInvoice(invoice: Invoice, items: List<ReviewedReceiptItem>) =
+     call { delegate.saveReviewedInvoice(invoice, items) }
+ override suspend fun receiptItems(invoiceId: String) = call { delegate.receiptItems(invoiceId) }
  override suspend fun invoices()=call{delegate.invoices()}
  override suspend fun batches()=call{delegate.batches()}
  override suspend fun createBatch(kind:BatchKind)=call{delegate.createBatch(kind)}

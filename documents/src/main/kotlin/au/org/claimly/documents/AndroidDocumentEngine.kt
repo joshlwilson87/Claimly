@@ -100,18 +100,50 @@ class AndroidDocumentEngine(private val access: DocumentAccess, private val cach
         }
         return if(lines.isEmpty()) recognizer.recognize(bitmap,page) else ReadingOrder.arrange(lines)
     }
-    override suspend fun extract(document:DocumentRef):Extraction=operation { source(document) { f -> val lines=mutableListOf<ReceiptLine>(); var usedEmbedded=false; val regional=recognizeRegions(f); if(regional!=null) lines.addAll(regional) else pages(f,ocr=true) { i,b -> val visual=recognizePage(b,i); val fallback=if (visual.none { it.text.isNotBlank() } && isPdf(f)) embedded?.recognize(f,i) else null; val recognized=EmbeddedTextPolicy.choose(i,visual,fallback); coroutineContext.ensureActive(); require(recognized.size <= 100_000-lines.size) { "Too many receipt lines" }; if (fallback != null && recognized.isNotEmpty()) usedEmbedded=true; lines.addAll(recognized) }; ReceiptParser.parse(lines).let { if(usedEmbedded) it.copy(warnings=it.warnings+"Embedded PDF text used where OCR found no text; verify against visible invoice") else it } } }
+    private fun isSectionPdf(file: File): Boolean = file.inputStream().use {
+        val header = ByteArray(48)
+        val count = it.read(header)
+        count > 0 && String(header, 0, count, Charsets.US_ASCII).startsWith("%PDF-1.4\n%Claimly-receipt-sections-v1\n")
+    }
+
+    override suspend fun extract(document: DocumentRef): Extraction = operation { source(document) { file ->
+        val groups = mutableListOf<List<ReceiptLine>>()
+        var lineCount = 0
+        var usedEmbedded = false
+        val pdf = isPdf(file)
+        val regional = recognizeRegions(file)
+        if (regional != null) groups.add(regional) else pages(file, ocr = true) { page, bitmap ->
+            val visual = recognizePage(bitmap, page)
+            val fallback = if (visual.none { it.text.isNotBlank() } && pdf) embedded?.recognize(file, page) else null
+            val recognized = EmbeddedTextPolicy.choose(page, visual, fallback)
+            coroutineContext.ensureActive()
+            lineCount += recognized.size
+            require(lineCount <= 100_000) { "Too many receipt lines" }
+            if (fallback != null && recognized.isNotEmpty()) usedEmbedded = true
+            groups.add(ReadingOrder.arrange(recognized))
+        }
+        val notes = mutableListOf<String>()
+        if (usedEmbedded) notes.add("Embedded PDF text was used for unreadable pages. Check it against the receipt.")
+        val lines = if (pdf && isSectionPdf(file)) {
+            val reconciled = SectionOverlap.reconcile(groups)
+            if (reconciled.uncertain) notes.add("Some section overlaps could not be verified. Check for repeated or missing items.")
+            reconciled.lines
+        } else groups.flatten()
+        LocalReceiptIntelligence.interpret(lines, notes)
+    } }
     override suspend fun preview(document:DocumentRef,page:Int,masks:List<PageRect>):ByteArray=operation { source(document) { f -> val out=ByteArrayOutputStream(); pages(f,page,masks) { _,b -> check(b.compress(Bitmap.CompressFormat.PNG,100,out)) }; out.toByteArray() } }
     override suspend fun compileSupportingPdf(entries:List<SupportingEntry>):DocumentRef=operation {
         require(entries.size in 1..100) { "Supporting export requires 1–100 entries" }; require(entries.map { it.reference }.distinct().size==entries.size); require(entries.all { it.grossCents>=0 && it.claimGstCents in 0..it.grossCents })
         val tmp=scratch.create(true)
         try { BoundedOutput(tmp.outputStream(), 256L*1024*1024).buffered().use { output ->
             val pdf=RasterPdfWriter(output)
-            for(entry in entries) { source(entry.document) { f -> pages(f,masks=entry.masks) { i,b ->
+            for(entry in entries) { source(entry.document) { f ->
+                val density = if (isSectionPdf(f)) 3 else 2
+                pages(f,masks=entry.masks,ocr=density == 3) { i,b ->
                 coroutineContext.ensureActive()
-                val sheet=Bitmap.createBitmap(1190,1684,Bitmap.Config.ARGB_8888)
+                val sheet=Bitmap.createBitmap(595 * density,842 * density,Bitmap.Config.ARGB_8888)
                 try {
-                    val c=Canvas(sheet); c.drawColor(Color.WHITE); c.scale(2f,2f)
+                    val c=Canvas(sheet); c.drawColor(Color.WHITE); c.scale(density.toFloat(),density.toFloat())
                     val paint=Paint(Paint.ANTI_ALIAS_FLAG).apply { color=Color.BLACK; textSize=11f }
                     c.save(); c.clipRect(32,0,563,78); c.drawText("${entry.reference} | Invoice page ${i+1}",32f,35f,paint); c.drawText("Claim AUD ${money(entry.grossCents)} | GST AUD ${money(entry.claimGstCents)}",32f,51f,paint); c.drawText(if(entry.masks.isEmpty()) "Supporting copy" else "Redacted copy",32f,66f,paint); c.restore()
                     val scale=min(531f/b.width,737f/b.height); val w=b.width*scale; val h=b.height*scale
@@ -121,7 +153,7 @@ class AndroidDocumentEngine(private val access: DocumentAccess, private val cach
                     val outputCanvas=Canvas(sheet)
                     val opaque=Paint().apply { color=Color.BLACK; isAntiAlias=false }
                     entry.masks.filter { it.page==i }.forEach { mask ->
-                        val q=mask.outputMask(destination.left.toDouble()*2,destination.top.toDouble()*2,destination.right.toDouble()*2,destination.bottom.toDouble()*2,sheet.width,sheet.height)
+                        val q=mask.outputMask(destination.left.toDouble()*density,destination.top.toDouble()*density,destination.right.toDouble()*density,destination.bottom.toDouble()*density,sheet.width,sheet.height)
                         outputCanvas.drawRect(q.left.toFloat(),q.top.toFloat(),q.right.toFloat(),q.bottom.toFloat(),opaque)
                     }
                     val pixels=IntArray(sheet.width); val context=coroutineContext

@@ -18,6 +18,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.listSaver
 import androidx.activity.compose.BackHandler
 import java.util.UUID
 
@@ -248,9 +249,9 @@ private fun ClaimlyHome(
                 }
                 if(imported!=null) {
                     val (ref, extraction)=imported!!
-                    InvoiceReview(actions, ref, extraction, busy, onCancel = { discardDialog = true }) { invoice, allocate ->
+                    InvoiceReview(actions, ref, extraction, busy, onCancel = { discardDialog = true }) { invoice, items, allocate ->
                         run {
-                            actions.saveInvoice(invoice)
+                            actions.saveReviewedInvoice(invoice, items)
                             invoices = invoices + invoice
                             imported = null
                             pendingId = null
@@ -383,7 +384,9 @@ private fun ClaimlyHome(
     }
 }
 
-@Composable internal fun Field(label:String,value:String,change:(String)->Unit) { OutlinedTextField(value,change,label={Text(label)},modifier=Modifier.fillMaxWidth(),singleLine=true) }
+@Composable internal fun Field(label: String, value: String, change: (String) -> Unit, enabled: Boolean = true) {
+    OutlinedTextField(value, change, label = { Text(label) }, modifier = Modifier.fillMaxWidth(), singleLine = true, enabled = enabled)
+}
 @Composable
 private fun InvoiceReview(
     actions: ClaimActions,
@@ -391,13 +394,29 @@ private fun InvoiceReview(
     extraction: Extraction,
     busy: Boolean,
     onCancel: () -> Unit,
-    onSave: (Invoice, Boolean) -> Unit
+    onSave: (Invoice, List<ReviewedReceiptItem>, Boolean) -> Unit
 ) {
     var merchant by rememberSaveable(ref.id) { mutableStateOf(extraction.merchants.firstOrNull()?.value.orEmpty()) }
     var date by rememberSaveable(ref.id) { mutableStateOf(extraction.dates.firstOrNull()?.value.orEmpty()) }
-    var gross by rememberSaveable(ref.id) { mutableStateOf(extraction.totals.firstOrNull()?.value?.let(::decimal).orEmpty()) }
-    var gst by rememberSaveable(ref.id) { mutableStateOf(extraction.taxes.firstOrNull()?.value?.let(::decimal).orEmpty()) }
+    var gross by rememberSaveable(ref.id) { mutableStateOf(extraction.totals.map { it.value }.distinct().singleOrNull()?.let(::decimal).orEmpty()) }
+    var gst by rememberSaveable(ref.id) { mutableStateOf(extraction.taxes.map { it.value }.distinct().singleOrNull()?.let(::decimal).orEmpty()) }
     var showPreview by rememberSaveable(ref.id) { mutableStateOf(false) }
+    var abn by rememberSaveable(ref.id) { mutableStateOf(extraction.details.abn.orEmpty()) }
+    var number by rememberSaveable(ref.id) { mutableStateOf(extraction.details.number.orEmpty()) }
+    var subtotal by rememberSaveable(ref.id) { mutableStateOf(extraction.details.subtotalCents?.let(::decimal).orEmpty()) }
+    var payment by rememberSaveable(ref.id) { mutableStateOf(extraction.details.paymentMethod.orEmpty()) }
+    var showDetails by rememberSaveable(ref.id) { mutableStateOf(false) }
+    val itemSaver = listSaver<List<ReviewLine>, String>(
+        save = { lines -> lines.flatMap { listOf(it.id, it.description, it.gross, it.gst, it.quantity, it.unitPrice, it.adjustment.toString(), it.suggestion.orEmpty(), it.included.toString()) } },
+        restore = { values -> values.chunked(9).map { ReviewLine(it[0], it[1], it[2], it[3], it[4], it[5], it[6].toBoolean(), it[7].ifBlank { null }, it[8].toBoolean()) } }
+    )
+    var items by rememberSaveable(ref.id, stateSaver = itemSaver) {
+        mutableStateOf(extraction.items.take(MAX_REVIEW_LINES).map { item ->
+            ReviewLine(item.id, item.description.take(240), decimal(item.grossCents), item.gstCents?.let(::decimal).orEmpty(),
+                item.quantity.orEmpty(), item.unitPrice.orEmpty(), item.adjustment, item.suggestedKind?.name, true)
+        })
+    }
+    var saveItems by rememberSaveable(ref.id) { mutableStateOf(true) }
     Text("Review receipt", style = MaterialTheme.typography.headlineSmall)
     Panel("Original receipt") {
         OutlinedButton(onClick = { showPreview = !showPreview }) { Text(if (showPreview) "Hide original" else "View original") }
@@ -417,13 +436,48 @@ private fun InvoiceReview(
         CandidateChoices("GST alternatives", extraction.taxes.map { decimal(it.value) }, gst, { gst = it })
         Text("Leave GST blank if unknown.", style = MaterialTheme.typography.bodySmall)
     }
-    if (extraction.items.isNotEmpty()) Panel("Detected items") {
-        extraction.items.forEach { Text("${it.description} · ${money(it.grossCents)}") }
+    Panel("Transaction details") {
+        OutlinedButton(onClick = { showDetails = !showDetails }) { Text(if (showDetails) "Hide details" else "Edit details") }
+        if (showDetails) {
+            Field("ABN", abn, { abn = it.take(20) })
+            Field("Receipt or invoice number", number, { number = it.take(80) })
+            Field("Subtotal (AUD)", subtotal, { subtotal = it })
+            Text("Payment method")
+            Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                listOf("", "eftpos", "visa", "mastercard", "amex", "credit card", "debit card", "cash", "paypal").forEach { method ->
+                    FilterChip(selected = payment == method, onClick = { payment = method }, label = { Text(method.ifBlank { "Unknown" }) })
+                }
+            }
+        } else {
+            listOfNotNull(
+                abn.takeIf { it.isNotBlank() }?.let { "ABN $it" },
+                number.takeIf { it.isNotBlank() }?.let { "Receipt $it" },
+                signedCents(subtotal)?.let { "Subtotal ${money(it)}" },
+                payment.takeIf { it.isNotBlank() }
+            ).forEach { Text(it) }
+        }
     }
-    val issues = invoiceIssues(merchant, date, gross, gst)
+    ReviewItems(items, saveItems, { saveItems = it }, { items = it }, extraction.items.size > MAX_REVIEW_LINES)
+    val selectedLines = if (saveItems) items.filter { it.included } else emptyList()
+    val reviewed = selectedLines.mapNotNull(ReviewLine::reviewed)
+    val issues = invoiceIssues(merchant, date, gross, gst).toMutableList()
+    val cleanAbn = abn.filterNot { it == ' ' }
+    if (cleanAbn.isNotBlank() && !cleanAbn.matches(Regex("[0-9]{11}"))) issues.add("Enter an 11-digit ABN or leave it blank.")
+    if (subtotal.isNotBlank() && signedCents(subtotal) == null) issues.add("Check the subtotal format.")
+    if (reviewed.size != selectedLines.size) issues.add("Correct or deselect incomplete receipt items.")
+    val sum = reviewed.fold(java.math.BigInteger.ZERO) { value, item -> value + item.grossCents.toBigInteger() }
+    cents(gross)?.let { if (sum > it.toBigInteger()) issues.add("Selected lines exceed the receipt total. Review discounts or deselect uncertain items.") }
+    cents(gst)?.let { totalGst ->
+        if (reviewed.fold(java.math.BigInteger.ZERO) { value, item -> value + (item.gstCents ?: 0).toBigInteger() } > totalGst.toBigInteger()) {
+            issues.add("Selected item GST exceeds receipt GST.")
+        }
+    }
     ValidationMessages(issues)
     val canSave = !busy && issues.isEmpty()
-    fun save(allocate: Boolean) = onSave(Invoice(id(), ref, merchant.trim(), date, requireNotNull(cents(gross)), cents(gst)), allocate)
+    fun save(allocate: Boolean) {
+        val details = ReceiptDetails(cleanAbn.ifBlank { null }, number.trim().ifBlank { null }, signedCents(subtotal), payment.ifBlank { null })
+        onSave(Invoice(id(), ref, merchant.trim(), date, requireNotNull(cents(gross)), cents(gst), details), reviewed, allocate)
+    }
     PrimaryAction("Save and allocate", canSave) { save(true) }
     OutlinedButton(onClick = { save(false) }, enabled = canSave, modifier = Modifier.fillMaxWidth()) { Text("Save receipt") }
     TextButton(enabled = !busy, onClick = onCancel) { Text("Cancel review") }
