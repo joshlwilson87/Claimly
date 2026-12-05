@@ -81,7 +81,7 @@ private fun ClaimlyHome(
         busy = true
         readError = null
         readProgress = if (online) "Preparing receipt images…" else "Reading offline…"
-        readJob = scope.launch {
+        val job = scope.launch(start = kotlinx.coroutines.CoroutineStart.LAZY) {
             try {
                 val extraction = if (online) requireNotNull(provider).read(ref) { image ->
                     readProgress = "Reading receipt images through section $image…"
@@ -102,6 +102,8 @@ private fun ClaimlyHome(
                 readJob = null
             }
         }
+        readJob = job
+        job.start()
     }
 
     LaunchedEffect(freshRead, aiConfigured, busy) {
