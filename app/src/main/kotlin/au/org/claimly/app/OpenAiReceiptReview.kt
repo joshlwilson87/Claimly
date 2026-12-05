@@ -71,10 +71,21 @@ internal class OpenAiReceiptReview(
         val bytes = envelope(false).read(file, "openai-receipt-api-key-v1")
         val key = try { bytes.decodeToString() } finally { bytes.fill(0) }
         val results = mutableListOf<Extraction>()
-        images.read(document) { batch ->
+        suspend fun readBatch(batch: ReceiptImageBatch) {
             onProgress(batch.images.last().ordinal)
-            results.add(sendBatch(key, batch, results.size))
+            try {
+                results.add(sendBatch(key, batch, results.size))
+            } catch (failure: ReceiptResponseException) {
+                if (!failure.canSplit || batch.images.size <= 1) throw failure
+                // At most one subdivision per original batch; never retry auth or quota failures.
+                var preceding = batch.context
+                for (image in batch.images) {
+                    results.add(sendBatch(key, ReceiptImageBatch(preceding, listOf(image)), results.size))
+                    preceding = image
+                }
+            }
         }
+        images.read(document) { batch -> readBatch(batch) }
         AiReceiptProtocol.combine(results).also { cached = document to it }
     }
 
@@ -100,8 +111,10 @@ internal class OpenAiReceiptReview(
             val usage = AiReceiptProtocol.usage(json)
             record(0, usage.inputTokens, usage.outputTokens)
             AiReceiptProtocol.parse(json, number, batch)
+        } catch (failure: ReceiptResponseException) {
+            throw failure
         } catch (_: Exception) {
-            throw IOException("OpenAI returned an incomplete or invalid receipt reading. Retry or use offline reading.")
+            throw ReceiptResponseException("OpenAI returned an invalid structured receipt response.", true)
         }
     }
 
