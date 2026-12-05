@@ -102,7 +102,7 @@ class AiReceiptProtocolTest {
             mode.value = "quota"
             assertTrue(failure().contains("insufficient"))
             mode.value = "malformed"
-            assertTrue(failure().contains("output limit"))
+            assertTrue(failure().contains("could not complete any receipt sections"))
             mode.value = "network"
             assertTrue(failure().contains("connect"))
             assertEquals(4, requests.size)
@@ -170,6 +170,29 @@ class AiReceiptProtocolTest {
         }
     }
 
+    @Test fun partialReadingPreservesItemsButNeverPrefillsTotalsOrCachesFailure() = runBlocking {
+        val pdf = ByteArrayOutputStream().also { output ->
+            val pages = SectionPdf(output)
+            (1..3).forEach { pages.page(jpeg("Synthetic section $it"), 400, 600, 1) }
+            pages.finish()
+        }.toByteArray()
+        fixture(pdf) { provider, requests, mode ->
+            provider.setKey("sk-synthetic-key-for-test-only")
+            val document = DocumentRef("partial")
+            mode.value = "partial"
+            val reading = provider.read(document) {}
+            assertEquals(4, requests.size)
+            assertEquals(4, reading.items.size)
+            assertTrue(reading.totals.isEmpty())
+            assertTrue(reading.taxes.isEmpty())
+            assertTrue(reading.warnings.first().contains("sections 3 were not read"))
+            mode.value = "ok"
+            val retry = provider.read(document) {}
+            assertEquals(5, requests.size)
+            assertEquals(700L, retry.totals.single().value)
+        }
+    }
+
     private class Mode {
         @Volatile var value = "ok"
         val entered = CountDownLatch(1)
@@ -201,6 +224,8 @@ class AiReceiptProtocolTest {
                 "quota" -> 429 to """{"error":{"code":"insufficient_quota"}}"""
                 "malformed" -> 200 to """{"choices":[{"finish_reason":"length"}]}"""
                 "split" -> if (labels.count { it.contains("new receipt evidence") } > 1)
+                    200 to """{"choices":[{"finish_reason":"length"}]}""" else 200 to response(answer.toString())
+                "partial" -> if (labels.count { it.contains("new receipt evidence") } > 1 || firstNew == 3)
                     200 to """{"choices":[{"finish_reason":"length"}]}""" else 200 to response(answer.toString())
                 "network" -> throw java.io.IOException("Synthetic network failure")
                 "wait" -> {
