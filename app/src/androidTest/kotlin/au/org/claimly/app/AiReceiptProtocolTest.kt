@@ -102,7 +102,7 @@ class AiReceiptProtocolTest {
             mode.value = "quota"
             assertTrue(failure().contains("insufficient"))
             mode.value = "malformed"
-            assertTrue(failure().contains("invalid"))
+            assertTrue(failure().contains("output limit"))
             mode.value = "network"
             assertTrue(failure().contains("connect"))
             assertEquals(4, requests.size)
@@ -135,7 +135,39 @@ class AiReceiptProtocolTest {
         assertTrue(reading.warnings.any { "unreadable" in it })
         val bogus = json.getJSONArray("items").getJSONObject(0)
         bogus.put("gross_cents", "400")
-        assertTrue(runCatching { AiReceiptProtocol.parse(JSONObject(response(json.toString())), 0, batch) }.isFailure)
+        val recovered = AiReceiptProtocol.parse(JSONObject(response(json.toString())), 0, batch)
+        assertEquals(700L, recovered.totals.single().value)
+        assertTrue(recovered.items.first().amountUncertain)
+        assertTrue(recovered.warnings.any { "invalid gross cents" in it })
+    }
+
+    @Test fun unexpectedOptionalFieldsDoNotDiscardValidReading() {
+        val json = JSONObject(receipt)
+        json.put("payment_method", "unknown")
+        val item = json.getJSONArray("items").getJSONObject(0)
+        item.put("quantity", "1 x").put("category", "OTHER").put("account", "Unknown")
+        val batch = ReceiptImageBatch(null, listOf(ReceiptImage(1, "data:image/jpeg;base64,test")))
+        val reading = AiReceiptProtocol.parse(JSONObject(response(json.toString())), 0, batch)
+        assertEquals(700L, reading.totals.single().value)
+        assertEquals(400L, reading.items.first().grossCents)
+        assertEquals(2, reading.items.size)
+        assertTrue(reading.warnings.isNotEmpty())
+    }
+
+    @Test fun truncatedBatchRetriesIndividualSections() = runBlocking {
+        val pdf = ByteArrayOutputStream().also { output ->
+            val pages = SectionPdf(output)
+            (1..3).forEach { pages.page(jpeg("Synthetic section $it"), 400, 600, 1) }
+            pages.finish()
+        }.toByteArray()
+        fixture(pdf) { provider, requests, mode ->
+            provider.setKey("sk-synthetic-key-for-test-only")
+            mode.value = "split"
+            val reading = provider.read(DocumentRef("split")) {}
+            assertEquals(4, requests.size)
+            assertEquals(700L, reading.totals.single().value)
+            assertEquals(6, reading.items.size)
+        }
     }
 
     private class Mode {
@@ -168,6 +200,8 @@ class AiReceiptProtocolTest {
                 "bad-key" -> 401 to "{}"
                 "quota" -> 429 to """{"error":{"code":"insufficient_quota"}}"""
                 "malformed" -> 200 to """{"choices":[{"finish_reason":"length"}]}"""
+                "split" -> if (labels.count { it.contains("new receipt evidence") } > 1)
+                    200 to """{"choices":[{"finish_reason":"length"}]}""" else 200 to response(answer.toString())
                 "network" -> throw java.io.IOException("Synthetic network failure")
                 "wait" -> {
                     mode.entered.countDown()
