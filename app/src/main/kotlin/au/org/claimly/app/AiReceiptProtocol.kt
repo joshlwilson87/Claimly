@@ -11,7 +11,7 @@ internal object AiReceiptProtocol {
     private val accounts = setOf("General", "Youth", "Production", "QuHACKK")
     private val paymentMethods = setOf("eftpos", "visa", "mastercard", "amex", "credit card", "debit card", "cash", "paypal")
     private val summaryFields = setOf("merchant", "abn", "date", "number", "subtotal_cents", "gst_cents", "total_cents", "payment_method", "items", "warnings")
-    private val itemFields = setOf("description", "quantity", "unit_price", "gross_cents", "gst_cents", "adjustment", "category", "account")
+    private val itemFields = setOf("description", "quantity", "unit_price", "gross_cents", "gst_cents", "adjustment", "category", "account", "section")
     private val numberPattern = Regex("[0-9]{1,9}(?:\\.[0-9]{1,6})?")
 
     fun request(batch: ReceiptImageBatch): JSONObject {
@@ -46,6 +46,7 @@ internal object AiReceiptProtocol {
                 Distinguish item lines, tax/tender summaries and repeated page headings. Adjacent images may overlap:
                 collapse duplicated photographed lines only when the neighboring text and visual position align.
                 Preserve genuine repeated purchases. If an overlap is uncertain, preserve the lines and warn.
+                Attribute every item to its first visibly supporting new section by its stated section number.
                 A context-only image belongs to an earlier request; do not extract fields or items from it.
                 Use YYYY-MM-DD only when the complete transaction date is visible. Prefer the final transaction total
                 to payment/change or page subtotals. Never return card numbers, account numbers, or payment identifiers.
@@ -68,6 +69,7 @@ internal object AiReceiptProtocol {
         for (field in listOf("gross_cents", "gst_cents")) item.put(field, nullable("integer"))
         item.put("description", JSONObject().put("type", "string"))
         item.put("adjustment", JSONObject().put("type", "boolean"))
+        item.put("section", JSONObject().put("type", "integer"))
         val summary = JSONObject()
         for (field in listOf("merchant", "abn", "date", "number", "payment_method")) summary.put(field, nullable("string"))
         for (field in listOf("subtotal_cents", "gst_cents", "total_cents")) summary.put(field, nullable("integer"))
@@ -81,7 +83,8 @@ internal object AiReceiptProtocol {
             usage.optLong("completion_tokens").coerceIn(0, 1_000_000))
     }
 
-    fun parse(response: JSONObject, batchNumber: Int): Extraction {
+    fun parse(response: JSONObject, batchNumber: Int, batch: ReceiptImageBatch): Extraction {
+        val allowedSections = batch.images.map { it.ordinal }.toSet()
         val choices = response.getJSONArray("choices")
         require(choices.length() == 1)
         val choice = choices.getJSONObject(0)
@@ -122,9 +125,15 @@ internal object AiReceiptProtocol {
         }
         val lines = json.getJSONArray("items")
         require(lines.length() <= 250)
-        val items = (0 until lines.length()).map { index ->
+        val items = (0 until lines.length()).mapNotNull { index ->
             val item = lines.getJSONObject(index)
             require(item.keys().asSequence().toSet() == itemFields)
+            val section = item.get("section") as? Int ?: error("Invalid receipt section")
+            if (section == batch.context?.ordinal) {
+                warnings.add("A line from a context-only section was omitted. Check overlap in the original.")
+                return@mapNotNull null
+            }
+            require(section in allowedSections) { "Invalid receipt section" }
             val gross = amount(item, "gross_cents", signed = true)
             val adjustment = item.get("adjustment") as Boolean
             val gst = amount(item, "gst_cents")

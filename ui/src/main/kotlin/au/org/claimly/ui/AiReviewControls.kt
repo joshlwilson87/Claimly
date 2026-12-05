@@ -111,6 +111,7 @@ internal fun ReceiptReadOptions(
     onDiscard: () -> Unit
 ) {
     var consent by remember { mutableStateOf(false) }
+    var replaceOffline by remember { mutableStateOf(false) }
     Panel("Smart Reader") {
         if (reading) {
             Text(progress)
@@ -119,11 +120,18 @@ internal fun ReceiptReadOptions(
         } else {
             if (configured && !aiResult) PrimaryAction(if (reviewOpen) "Retry with AI" else "Read with AI", true) { consent = true }
             if (!reviewOpen || aiResult) {
-                OutlinedButton(onClick = onOffline) { Text("Read offline") }
+                OutlinedButton(onClick = { if (reviewOpen) replaceOffline = true else onOffline() }) { Text("Read offline") }
             }
             if (!reviewOpen) TextButton(onClick = onDiscard) { Text("Close receipt reading") }
         }
     }
+    if (replaceOffline) AlertDialog(
+        onDismissRequest = { replaceOffline = false },
+        title = { Text("Replace the current review with offline reading?") },
+        text = { Text("A successful offline read will replace unsaved review fields.") },
+        confirmButton = { TextButton(onClick = { replaceOffline = false; onOffline() }) { Text("Read offline") } },
+        dismissButton = { TextButton(onClick = { replaceOffline = false }) { Text("Cancel") } }
+    )
     if (consent) AlertDialog(
         onDismissRequest = { consent = false },
         title = { Text("Send receipt images to OpenAI?") },

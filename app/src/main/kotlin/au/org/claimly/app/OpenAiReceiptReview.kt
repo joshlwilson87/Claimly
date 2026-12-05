@@ -99,7 +99,7 @@ internal class OpenAiReceiptReview(
             val json = JSONObject(status.body)
             val usage = AiReceiptProtocol.usage(json)
             record(0, usage.inputTokens, usage.outputTokens)
-            AiReceiptProtocol.parse(json, number)
+            AiReceiptProtocol.parse(json, number, batch)
         } catch (_: Exception) {
             throw IOException("OpenAI returned an incomplete or invalid receipt reading. Retry or use offline reading.")
         }

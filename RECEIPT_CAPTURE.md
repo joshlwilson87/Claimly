@@ -6,11 +6,15 @@ Claimly keeps the original JPEGs as ordered PDF pages. Local OCR reads each page
 
 The review screen lets you correct transaction details and item amounts, mark adjustments, and deselect uncertain rows. The allocation screen supports whole remaining reviewed items or manually entered amounts. Explicitly confirm zero GST for selected items with unknown tax only if the evidence supports it. Refund and discount lines can inform reconciliation on a positive receipt. The existing ledger requires positive receipt and expense totals.
 
-## Optional OpenAI review
+## Smart Reader
 
-Local OCR and receipt interpretation work offline with no credentials. OCR uses the existing on-device ML Kit recognizer. Reconciliation and local category hints are deterministic. This milestone uses no separate on-device generative model, so the core flow does not depend on device-specific model availability.
+Local OCR and receipt interpretation work offline. For independent image-based reading, select **Read with AI** after capture or import, or **Retry with AI** from an offline review. A successful retry replaces unsaved review fields and highlights notable discrepancies. Verify financial fields and line items before saving.
 
-An OpenAI API user with billing and access to `gpt-4.1-mini` can enter a project API key in **Settings → Optional OpenAI review**. Claimly encrypts the key with Android Keystore and leaves it out of backups. Each request needs explicit consent. It sends a limited set of sanitized text and amount candidates, and accepts suggestions that refer to those candidates. Claimly sends no images or dedicated payment fields. Suggestions require the owner's review before saving. A ChatGPT subscription and API billing are separate.
+An OpenAI API user with billing and access to `gpt-5.4-mini` can enter an API key in **Settings → Smart Reader**. Existing Claimly API keys remain in the same encrypted device storage, outside backups. The reader starts in **Ask each time** on upgrade. Choose **Prefer AI Smart Reader** and accept the new image disclosure to start AI directly on future imports. **Prefer offline reading** can be restored at any time.
+
+Only the selected receipt is sent. Claimly sends re-encoded JPEG photographs, original captured sections re-encoded individually, or rendered PDF pages. Re-encoding strips image metadata and keeps visible content, including any private details printed on the receipt. At most three new images are submitted at a time, with the previous image as overlap context when needed. The AI path accepts files up to 32 MiB, 48 PDF pages and 64 image sections. Very long images may need to be split or read offline. If requests fail or are cancelled, the original remains available for either reader.
+
+Claimly disables OpenAI response storage via `store: false`. OpenAI's API data handling policies still apply. Settings records returned input and output token counts and estimated USD charges. The displayed estimate uses the standard rates of $0.75 per million input and $4.50 per million output tokens, before discounts or other charges.
 
 ## First Galaxy S22 check
 

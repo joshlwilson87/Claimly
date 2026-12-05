@@ -76,6 +76,7 @@ class AiReceiptProtocolTest {
             // Both batches really printed a coffee. Do not globally deduplicate equal lines.
             assertEquals(2, reading.items.count { it.description == "Coffee" })
             assertTrue(reading.warnings.any { "do not match" in it })
+            assertTrue(reading.warnings.any { "context-only" in it })
         }
     }
 
@@ -128,12 +129,13 @@ class AiReceiptProtocolTest {
     @Test fun unreadableAmountsAreBlankAndFinancialInconsistenciesAreFlagged() {
         val json = JSONObject(receipt)
         json.getJSONArray("items").getJSONObject(1).put("gross_cents", JSONObject.NULL)
-        val reading = AiReceiptProtocol.combine(listOf(AiReceiptProtocol.parse(JSONObject(response(json.toString())), 0)))
+        val batch = ReceiptImageBatch(null, listOf(ReceiptImage(1, "data:image/jpeg;base64,test")))
+        val reading = AiReceiptProtocol.combine(listOf(AiReceiptProtocol.parse(JSONObject(response(json.toString())), 0, batch)))
         assertTrue(reading.items.last().amountUncertain)
         assertTrue(reading.warnings.any { "unreadable" in it })
         val bogus = json.getJSONArray("items").getJSONObject(0)
         bogus.put("gross_cents", "400")
-        assertTrue(runCatching { AiReceiptProtocol.parse(JSONObject(response(json.toString())), 0) }.isFailure)
+        assertTrue(runCatching { AiReceiptProtocol.parse(JSONObject(response(json.toString())), 0, batch) }.isFailure)
     }
 
     private class Mode {
@@ -151,7 +153,17 @@ class AiReceiptProtocolTest {
             val request = chain.request()
             val buffer = Buffer()
             requireNotNull(request.body).writeTo(buffer)
-            requests.add(JSONObject(buffer.readUtf8()))
+            val posted = JSONObject(buffer.readUtf8())
+            requests.add(posted)
+            val labels = userParts(posted).filter { it.getString("type") == "text" }.map { it.getString("text") }
+            val firstNew = labels.first { it.contains("new receipt evidence") }.substringAfter("Section ").substringBefore(':').toInt()
+            val answer = JSONObject(receipt)
+            val items = answer.getJSONArray("items")
+            for (index in 0 until items.length()) items.getJSONObject(index).put("section", firstNew)
+            labels.firstOrNull { it.contains("preceding context only") }?.let { label ->
+                val contextNumber = label.substringAfter("Section ").substringBefore(':').toInt()
+                items.put(JSONObject(items.getJSONObject(0).toString()).put("section", contextNumber))
+            }
             val (code, body) = when (mode.value) {
                 "bad-key" -> 401 to "{}"
                 "quota" -> 429 to """{"error":{"code":"insufficient_quota"}}"""
@@ -164,7 +176,7 @@ class AiReceiptProtocolTest {
                     if (chain.call().isCanceled()) mode.cancelled.countDown()
                     throw java.io.IOException("Synthetic cancelled request")
                 }
-                else -> 200 to response(receipt)
+                else -> 200 to response(answer.toString())
             }
             Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(code).message("synthetic")
                 .body(body.toResponseBody("application/json".toMediaType())).build()
@@ -207,8 +219,8 @@ class AiReceiptProtocolTest {
             {"merchant":"Synthetic Café","abn":"51824753556","date":"2026-12-04","number":"R-17",
             "subtotal_cents":700,"gst_cents":36,"total_cents":700,"payment_method":"eftpos",
             "items":[
-              {"description":"Coffee","gross_cents":400,"gst_cents":36,"quantity":"1","unit_price":"4.00","adjustment":false,"category":"REIMBURSEMENT","account":"General"},
-              {"description":"Milk","gross_cents":300,"gst_cents":0,"quantity":null,"unit_price":null,"adjustment":false,"category":null,"account":null}
+              {"description":"Coffee","gross_cents":400,"gst_cents":36,"quantity":"1","unit_price":"4.00","adjustment":false,"category":"REIMBURSEMENT","account":"General","section":1},
+              {"description":"Milk","gross_cents":300,"gst_cents":0,"quantity":null,"unit_price":null,"adjustment":false,"category":null,"account":null,"section":1}
             ],"warnings":[]}
         """.trimIndent()
     }
