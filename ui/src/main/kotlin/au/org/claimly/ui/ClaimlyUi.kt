@@ -47,6 +47,13 @@ private fun ClaimlyHome(
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf<String?>(null) }
     var pendingId by rememberSaveable { mutableStateOf<String?>(null) }
+    var freshRead by remember { mutableStateOf<String?>(null) }
+    var readJob by remember { mutableStateOf<kotlinx.coroutines.Job?>(null) }
+    var readProgress by remember { mutableStateOf("") }
+    var readError by remember { mutableStateOf<String?>(null) }
+    var aiResult by remember { mutableStateOf(false) }
+    var reviewRevision by remember { mutableIntStateOf(0) }
+    var offlineResult by remember { mutableStateOf<Pair<DocumentRef, Extraction>?>(null) }
     var imported by remember { mutableStateOf<Pair<DocumentRef,Extraction>?>(null) }
     var selectedId by rememberSaveable { mutableStateOf<String?>(null) }
     val selected = invoices.firstOrNull { it.id == selectedId }
@@ -55,6 +62,59 @@ private fun ClaimlyHome(
     suspend fun refresh() { invoices=actions.invoices(); batches=actions.batches(); accounts=actions.accounts() }
     fun run(block:suspend ()->Unit) { if(busy) return; busy=true; error=null; scope.launch { try { block() } catch(e:kotlinx.coroutines.CancellationException) { throw e } catch(e:Exception) { error=e.message ?: "Operation failed" } finally { busy=false } } }
     LaunchedEffect(actions) { run { refresh() } }
+    val provider = platform?.receiptAi
+    var aiConfigured by remember(provider) { mutableStateOf<Boolean?>(if (provider == null) false else null) }
+    LaunchedEffect(provider, pendingId, tab) {
+        aiConfigured = provider?.configured() ?: false
+    }
+
+    fun openReader(ref: DocumentRef) {
+        pendingId = ref.id
+        freshRead = ref.id
+        readError = null
+        offlineResult = null
+        aiResult = false
+    }
+
+    fun readReceipt(ref: DocumentRef, online: Boolean) {
+        if (busy) return
+        busy = true
+        readError = null
+        readProgress = if (online) "Preparing receipt images…" else "Reading offline…"
+        readJob = scope.launch {
+            try {
+                val extraction = if (online) requireNotNull(provider).read(ref) { image ->
+                    readProgress = "Reading receipt images through section $image…"
+                } else offlineResult?.takeIf { it.first == ref }?.second ?: actions.extract(ref).also {
+                    offlineResult = ref to it
+                }
+                val previous = imported?.takeIf { it.first == ref }?.second
+                val comparison = if (previous != null && aiResult != online) readingDifferences(previous, extraction) else emptyList()
+                imported = ref to extraction.copy(warnings = (comparison + extraction.warnings).distinct())
+                aiResult = online
+                reviewRevision++
+            } catch (cancelled: kotlinx.coroutines.CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                readError = failure.message ?: "Could not read the receipt. Try again or choose offline."
+            } finally {
+                busy = false
+                readJob = null
+            }
+        }
+    }
+
+    LaunchedEffect(freshRead, aiConfigured, busy) {
+        val ref = freshRead
+        val configured = aiConfigured
+        if (ref != null && configured != null && !busy) {
+            freshRead = null
+            when {
+                !configured || provider?.preference() == ReceiptReadPreference.OFFLINE -> readReceipt(DocumentRef(ref), false)
+                provider?.preference() == ReceiptReadPreference.AI -> readReceipt(DocumentRef(ref), true)
+            }
+        }
+    }
     // Persist the selection across rotation; resolve only the recorded batch export on return.
     var downloadBatch by rememberSaveable { mutableStateOf<String?>(null) }
     var downloadKind by rememberSaveable { mutableStateOf(ExportFileKind.ZIP.name) }
@@ -97,8 +157,7 @@ private fun ClaimlyHome(
     }
     suspend fun importUri(uri: android.net.Uri, mime: String) {
         val ref=withContext(Dispatchers.IO) { context.contentResolver.openInputStream(uri)?.use { actions.importDocument(mime,it) } ?: kotlin.error("Cannot open document") }
-        pendingId=ref.id
-        imported=ref to actions.extract(ref)
+        openReader(ref)
     }
     val picker=rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if(uri!=null) scope.launch {
@@ -140,11 +199,7 @@ private fun ClaimlyHome(
     }
     val longCapture = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         if (result.resultCode == Activity.RESULT_OK) platform?.longReceiptResult(result.data)?.let { ref ->
-            pendingId = ref.id
-            scope.launch {
-                while (busy) kotlinx.coroutines.delay(50)
-                run { imported = ref to actions.extract(ref) }
-            }
+            openReader(ref)
         }
     }
     var captureMenu by rememberSaveable { mutableStateOf(false) }
@@ -211,17 +266,17 @@ private fun ClaimlyHome(
     confirmation?.let { (message, operation) ->
         AlertDialog(onDismissRequest={confirmation=null},title={Text("Confirm change")},text={Text(message)},confirmButton={TextButton(enabled=!busy,onClick={confirmation=null; run(operation)}){Text("Confirm")}},dismissButton={TextButton(onClick={confirmation=null}){Text("Cancel")}})
     }
-    BackHandler(enabled=imported!=null || selected!=null || batchId!=null || tab!="Home") {
+    BackHandler(enabled=pendingId!=null || selected!=null || batchId!=null || tab!="Home") {
         if (!busy) when {
             selected != null && allocations.getValue(selected.id).remaining == 0L -> selectedId = null
-            imported != null || selected != null -> discardDialog = true
+            pendingId != null || selected != null -> discardDialog = true
             batchId != null -> { batchId = null; exported = null }
             else -> tab = "Home"
         }
     }
-    if(discardDialog) AlertDialog(onDismissRequest={discardDialog=false},title={Text("Discard unsaved edits?")},text={Text("The original imported document is not deleted.")},confirmButton={TextButton(onClick={imported=null; pendingId=null; selectedId=null; discardDialog=false}){Text("Discard")}},dismissButton={TextButton(onClick={discardDialog=false}){Text("Keep editing")}})
+    if(discardDialog) AlertDialog(onDismissRequest={discardDialog=false},title={Text("Discard unsaved edits?")},text={Text("The original imported document is not deleted.")},confirmButton={TextButton(onClick={imported=null; pendingId=null; freshRead=null; readError=null; selectedId=null; discardDialog=false}){Text("Discard")}},dismissButton={TextButton(onClick={discardDialog=false}){Text("Keep editing")}})
 
-    val canNavigate = !busy && captureUri == null && imported == null && selectedId == null
+    val canNavigate = !busy && captureUri == null && pendingId == null && selectedId == null
     Scaffold(bottomBar = {
         NavigationBar {
             val destinations = listOf("Home" to "Dashboard", "Invoices" to "Receipts", "Claims" to "Claims", "Settings" to "Settings")
@@ -236,20 +291,25 @@ private fun ClaimlyHome(
             }
         }
     }) { padding ->
-        val screen = imported?.first?.id ?: selectedId ?: batchId ?: tab
+        val screen = pendingId ?: selectedId ?: batchId ?: tab
         key(screen) {
             Column(Modifier.padding(padding).fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 12.dp),verticalArrangement=Arrangement.spacedBy(12.dp)) {
                 ClaimlyBrandHeader()
                 if(busy) LinearProgressIndicator(Modifier.fillMaxWidth())
                 if(savedNotice) Text("Export saved to device")
                 error?.let { Text(it,color=MaterialTheme.colorScheme.error); OutlinedButton(onClick={run { refresh() }},enabled=!busy){Text("Refresh")} }
-                if(pendingId!=null && imported==null && !busy) {
-                    Button(onClick={run { val ref=DocumentRef(requireNotNull(pendingId)); imported=ref to actions.extract(ref) }}) {Text("Retry extraction")}
-                    TextButton(onClick={pendingId=null}) {Text("Dismiss failed extraction")}
+                pendingId?.let { id ->
+                    val ref = DocumentRef(id)
+                    readError?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+                    if (imported == null || aiConfigured == true || readJob != null) {
+                        ReceiptReadOptions(aiConfigured == true, readJob != null, readProgress,
+                            imported != null, aiResult, { readReceipt(ref, true) }, { readReceipt(ref, false) },
+                            { readJob?.cancel() }, { pendingId = null; freshRead = null; readError = null })
+                    }
                 }
                 if(imported!=null) {
                     val (ref, extraction)=imported!!
-                    InvoiceReview(actions, ref, extraction, platform?.receiptAi, busy, onCancel = { discardDialog = true }) { invoice, items, allocate ->
+                    key(reviewRevision) { InvoiceReview(actions, ref, extraction, busy, onCancel = { discardDialog = true }) { invoice, items, allocate ->
                         run {
                             actions.saveReviewedInvoice(invoice, items)
                             invoices = invoices + invoice
@@ -258,7 +318,9 @@ private fun ClaimlyHome(
                             tab = "Invoices"
                             if (allocate) selectedId = invoice.id
                         }
-                    }
+                    } }
+                } else if (pendingId != null) {
+                    // Keep the reader visible until it finishes or the owner closes the receipt.
                 } else if (selected != null) {
                     ExpenseEditor(
                         actions, selected, allocations.getValue(selected.id).remaining, batches, names, accounts,
@@ -392,13 +454,12 @@ private fun InvoiceReview(
     actions: ClaimActions,
     ref: DocumentRef,
     extraction: Extraction,
-    ai: ReceiptAi?,
     busy: Boolean,
     onCancel: () -> Unit,
     onSave: (Invoice, List<ReviewedReceiptItem>, Boolean) -> Unit
 ) {
     var merchant by rememberSaveable(ref.id) { mutableStateOf(extraction.merchants.firstOrNull()?.value.orEmpty()) }
-    var date by rememberSaveable(ref.id) { mutableStateOf(extraction.dates.firstOrNull()?.value.orEmpty()) }
+    var date by rememberSaveable(ref.id) { mutableStateOf(extraction.dates.map { it.value }.distinct().singleOrNull().orEmpty()) }
     var gross by rememberSaveable(ref.id) { mutableStateOf(extraction.totals.map { it.value }.distinct().singleOrNull()?.let(::decimal).orEmpty()) }
     var gst by rememberSaveable(ref.id) { mutableStateOf(extraction.taxes.map { it.value }.distinct().singleOrNull()?.let(::decimal).orEmpty()) }
     var showPreview by rememberSaveable(ref.id) { mutableStateOf(false) }
@@ -413,8 +474,9 @@ private fun InvoiceReview(
     )
     var items by rememberSaveable(ref.id, stateSaver = itemSaver) {
         mutableStateOf(extraction.items.take(MAX_REVIEW_LINES).map { item ->
-            ReviewLine(item.id, item.description.take(240), decimal(item.grossCents), item.gstCents?.let(::decimal).orEmpty(),
-                item.quantity.orEmpty(), item.unitPrice.orEmpty(), item.adjustment, item.suggestedKind?.name, true)
+            ReviewLine(item.id, item.description.take(240), if (item.amountUncertain) "" else decimal(item.grossCents),
+                item.gstCents?.let(::decimal).orEmpty(), item.quantity.orEmpty(), item.unitPrice.orEmpty(), item.adjustment,
+                listOfNotNull(item.suggestedKind?.name?.lowercase(), item.suggestedAccount).joinToString(" · ").ifBlank { null }, true)
         })
     }
     var saveItems by rememberSaveable(ref.id) { mutableStateOf(true) }
@@ -458,12 +520,6 @@ private fun InvoiceReview(
             ).forEach { Text(it) }
         }
     }
-    if (ai != null) AiReceiptControls(ai, extraction) { suggestion ->
-        suggestion.merchant?.let { merchant = it }
-        suggestion.totalCents?.let { gross = decimal(it) }
-        suggestion.gstCents?.let { gst = decimal(it) }
-        items = items.map { row -> suggestion.categories[row.id]?.let { row.copy(suggestion = it.name) } ?: row }
-    }
     ReviewItems(items, saveItems, { saveItems = it }, { items = it }, extraction.items.size > MAX_REVIEW_LINES)
     val selectedLines = if (saveItems) items.filter { it.included } else emptyList()
     val reviewed = selectedLines.mapNotNull(ReviewLine::reviewed)
@@ -502,4 +558,16 @@ private fun InvoiceReview(
 
 @Composable internal fun ValidationMessages(issues:List<String>) {
     issues.forEach { Text(it,color=MaterialTheme.colorScheme.error,style=MaterialTheme.typography.bodySmall) }
+}
+
+internal fun readingDifferences(previous: Extraction, current: Extraction): List<String> = buildList {
+    fun <T> differs(left: List<Candidate<T>>, right: List<Candidate<T>>): Boolean {
+        val before = left.map { it.value }.distinct().singleOrNull()
+        val after = right.map { it.value }.distinct().singleOrNull()
+        return before != null && after != null && before != after
+    }
+    if (differs(previous.totals, current.totals)) add("AI and offline totals differ. Check the printed total.")
+    if (differs(previous.taxes, current.taxes)) add("AI and offline GST values differ. Check the receipt.")
+    if (differs(previous.dates, current.dates)) add("AI and offline dates differ. Check the receipt.")
+    if (previous.items.size != current.items.size) add("AI and offline found ${minOf(previous.items.size, current.items.size)} and ${maxOf(previous.items.size, current.items.size)} line items. Check for missing or repeated lines.")
 }

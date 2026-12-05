@@ -47,9 +47,8 @@ class Ledger(private val store: LedgerStore) {
             it.invoiceId == invoiceId && it.id.isNotBlank() && it.description.length <= 240 &&
                 (if (it.adjustment) it.gross != 0L && it.gst == null
                  else it.gross > 0 && (it.gst == null || it.gst in 0..it.gross)) &&
-                listOfNotNull(it.quantity, it.unitPrice).all { number ->
-                    number.length <= 24 && number.toBigDecimalOrNull()?.signum() == 1
-                }
+                (it.quantity == null || it.quantity.length <= 24 && it.quantity.toBigDecimalOrNull()?.signum() == 1) &&
+                (it.unitPrice == null || it.unitPrice.length <= 24 && it.unitPrice.toBigDecimalOrNull()?.signum() in 0..1)
         })
         val net = items.fold(java.math.BigInteger.ZERO) { amount, item -> amount + item.gross.toBigInteger() }
         require(net <= invoice.grossCents.toBigInteger()) { "Reviewed items exceed the receipt total" }

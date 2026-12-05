@@ -8,7 +8,7 @@ data class PageRect(val page: Int, val left: Double, val top: Double, val right:
     init { require(page >= 0 && left >= 0 && top >= 0 && right <= 1 && bottom <= 1 && left < right && top < bottom) }
 }
 data class Candidate<T>(val value: T, val regions: List<PageRect> = emptyList())
-data class ItemCandidate(val id: String, val description: String, val grossCents: Long, val gstCents: Long?, val regions: List<PageRect>, val adjustment: Boolean = false, val quantity: String? = null, val unitPrice: String? = null, val suggestedKind: ClaimKind? = null)
+data class ItemCandidate(val id: String, val description: String, val grossCents: Long, val gstCents: Long?, val regions: List<PageRect>, val adjustment: Boolean = false, val quantity: String? = null, val unitPrice: String? = null, val suggestedKind: ClaimKind? = null, val amountUncertain: Boolean = false, val suggestedAccount: String? = null)
 data class ReceiptDetails(val abn: String? = null, val number: String? = null, val subtotalCents: Long? = null, val paymentMethod: String? = null)
 data class Extraction(val totals: List<Candidate<Long>>, val taxes: List<Candidate<Long>>, val dates: List<Candidate<String>>, val merchants: List<Candidate<String>>, val items: List<ItemCandidate>, val warnings: List<String>, val details: ReceiptDetails = ReceiptDetails())
 data class Invoice(val id: String, val document: DocumentRef, val merchant: String, val date: String, val grossCents: Long, val gstCents: Long?, val details: ReceiptDetails = ReceiptDetails())

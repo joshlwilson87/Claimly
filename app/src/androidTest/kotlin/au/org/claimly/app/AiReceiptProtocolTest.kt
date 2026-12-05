@@ -1,50 +1,215 @@
 package au.org.claimly.app
 
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.Color
+import android.graphics.Paint
+import androidx.test.platform.app.InstrumentationRegistry
 import au.org.claimly.contracts.*
+import au.org.claimly.documents.SectionPdf
+import au.org.claimly.ui.readingDifferences
+import kotlinx.coroutines.*
+import okhttp3.*
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.ResponseBody.Companion.toResponseBody
+import okio.Buffer
 import org.json.JSONObject
 import org.junit.Assert.*
 import org.junit.Test
+import java.io.ByteArrayInputStream
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.nio.file.Files
+import java.util.UUID
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 class AiReceiptProtocolTest {
-    private val extraction = Extraction(
-        listOf(Candidate(1200L), Candidate(1500L)), listOf(Candidate(100L)), emptyList(),
-        listOf(Candidate("Synthetic store")),
-        listOf(ItemCandidate("line", "Petrol 4111 1111 1111 1111 person@example.net", 1200, null, emptyList())),
-        emptyList(), ReceiptDetails("51824753556", "Private receipt reference", 1100, "visa")
-    )
+    private val instrumentation = InstrumentationRegistry.getInstrumentation()
+    private val context = instrumentation.targetContext
 
-    @Test fun validatesOnlyExistingCandidatesAndItemIds() {
-        val protocol = AiReceiptProtocol(extraction)
-        val result = protocol.parseSuggestion(
-            """{"merchant_index":0,"total_index":1,"gst_index":0,"categories":[{"item_index":0,"category":"VEHICLE"}]}"""
-        )
-        assertEquals(ReceiptAiSuggestionExpected, result.categories)
-        assertEquals(1500L, result.totalCents)
-        assertEquals(100L, result.gstCents)
-        listOf(
-            """{"merchant_index":0,"total_index":2,"gst_index":-1,"categories":[]}""",
-            """{"merchant_index":"0","total_index":0,"gst_index":-1,"categories":[]}""",
-            """{"merchant_index":0,"total_index":0,"gst_index":0,"categories":[],"tax":1}""",
-            """{"merchant_index":0,"total_index":0,"gst_index":0,"categories":[{"item_index":0,"category":"APPROVE"}]}""",
-            """{"merchant_index":0,"total_index":0,"gst_index":0,"categories":[{"item_index":0,"category":"PERSONAL"},{"item_index":0,"category":"VEHICLE"}]}"""
-        ).forEach { raw -> assertTrue(runCatching { protocol.parseSuggestion(raw) }.isFailure) }
-        assertTrue(runCatching {
-            protocol.parseResponse("""{"choices":[{"finish_reason":"length","message":{"content":"incomplete"}}]}""")
-        }.isFailure)
-    }
-
-    @Test fun sendsLimitedSanitizedCandidatesWithoutReceiptIdentifiers() {
-        val request = AiReceiptProtocol(extraction).request()
-        val body = JSONObject(request.getJSONArray("messages").getJSONObject(1).getString("content"))
-        assertFalse(request.getBoolean("store"))
-        assertEquals(setOf("merchants", "totals_cents", "gst_candidates_cents", "items"), body.keys().asSequence().toSet())
-        val serialized = body.toString()
-        listOf("4111", "person@example.net", "51824753556", "Private receipt reference", "visa").forEach {
-            assertFalse(serialized.contains(it))
+    @Test fun originalPhotoIsSentAndNewItemsCanReplaceWrongOfflineValues() = runBlocking {
+        fixture(jpeg("Coffee 4.00")) { provider, requests, _ ->
+            provider.setKey("sk-synthetic-key-for-test-only")
+            assertTrue(provider.configured())
+            val document = DocumentRef("photo")
+            val reading = provider.read(document) {}
+            assertEquals(700L, reading.totals.single().value)
+            assertEquals(listOf("Coffee", "Milk"), reading.items.map { it.description })
+            assertEquals(0L, reading.items.last().gstCents)
+            assertEquals("General", reading.items.first().suggestedAccount)
+            val wrong = reading.copy(totals = listOf(Candidate(400L)), items = reading.items.take(1))
+            assertTrue(readingDifferences(wrong, reading).any { "totals differ" in it })
+            assertTrue(readingDifferences(wrong, reading).any { "line items" in it })
+            assertEquals(reading, provider.read(document) {})
+            assertEquals(1, requests.size)
+            val request = requests.single()
+            assertEquals("gpt-5.4-mini", request.getString("model"))
+            assertFalse(request.getBoolean("store"))
+            val parts = userParts(request)
+            assertEquals(1, parts.count { it.getString("type") == "image_url" })
+            val image = parts.single { it.getString("type") == "image_url" }.getJSONObject("image_url")
+            assertTrue(image.getString("url").startsWith("data:image/jpeg;base64,/9j/"))
+            assertEquals("high", image.getString("detail"))
+            assertFalse(request.toString().contains("sk-synthetic-key"))
+            assertEquals(2300L, provider.usage().inputTokens)
+            assertEquals(600L, provider.usage().outputTokens)
         }
     }
 
+    @Test fun longReceiptUsesOrderedOriginalsAndContextOnlyOverlap() = runBlocking {
+        val pdf = ByteArrayOutputStream().also { output ->
+            val pages = SectionPdf(output)
+            (1..5).forEach { pages.page(jpeg("Synthetic section $it"), 400, 600, 1) }
+            pages.finish()
+        }.toByteArray()
+        fixture(pdf) { provider, requests, _ ->
+            provider.setKey("sk-synthetic-key-for-test-only")
+            val reading = provider.read(DocumentRef("long")) {}
+            assertEquals(2, requests.size)
+            val first = userParts(requests[0])
+            val second = userParts(requests[1])
+            assertEquals(3, first.count { it.getString("type") == "image_url" })
+            assertEquals(3, second.count { it.getString("type") == "image_url" })
+            assertTrue(second.first().getString("text").startsWith("Section 3: preceding context only"))
+            assertEquals(first.last().toString(), second[1].toString())
+            // Both batches really printed a coffee. Do not globally deduplicate equal lines.
+            assertEquals(2, reading.items.count { it.description == "Coffee" })
+            assertTrue(reading.warnings.any { "do not match" in it })
+        }
+    }
+
+    @Test fun multipageImportedPdfUsesRenderedPageImages() = runBlocking {
+        val pdf = instrumentation.context.assets.open("two-pages.pdf").use { it.readBytes() }
+        fixture(pdf) { provider, requests, _ ->
+            provider.setKey("sk-synthetic-key-for-test-only")
+            assertEquals(700L, provider.read(DocumentRef("pdf")) {}.totals.single().value)
+            assertEquals(2, userParts(requests.single()).count { it.getString("type") == "image_url" })
+        }
+    }
+
+    @Test fun missingKeyMalformedResponseQuotaAndNetworkErrorsAreSafe() = runBlocking {
+        fixture(jpeg("Receipt")) { provider, requests, mode ->
+            suspend fun failure(): String = runCatching { provider.read(DocumentRef("retry")) {} }
+                .exceptionOrNull()?.message.orEmpty()
+            assertFalse(provider.configured())
+            assertTrue(failure().contains("Configure"))
+            assertTrue(requests.isEmpty())
+            provider.setKey("sk-synthetic-key-for-test-only")
+            mode.value = "bad-key"
+            assertTrue(failure().contains("rejected"))
+            mode.value = "quota"
+            assertTrue(failure().contains("insufficient"))
+            mode.value = "malformed"
+            assertTrue(failure().contains("invalid"))
+            mode.value = "network"
+            assertTrue(failure().contains("connect"))
+            assertEquals(4, requests.size)
+            mode.value = "ok"
+            assertEquals(700L, provider.read(DocumentRef("retry")) {}.totals.single().value)
+            assertEquals(5, requests.size)
+        }
+    }
+
+    @Test fun cancellationCancelsCallAndRetryWorks() = runBlocking {
+        fixture(jpeg("Receipt")) { provider, requests, mode ->
+            provider.setKey("sk-synthetic-key-for-test-only")
+            mode.value = "wait"
+            val job = launch { provider.read(DocumentRef("cancel")) {} }
+            assertTrue(withContext(Dispatchers.IO) { mode.entered.await(20, TimeUnit.SECONDS) })
+            job.cancelAndJoin()
+            assertTrue(withContext(Dispatchers.IO) { mode.cancelled.await(10, TimeUnit.SECONDS) })
+            mode.value = "ok"
+            assertEquals(700L, provider.read(DocumentRef("cancel")) {}.totals.single().value)
+            assertEquals(2, requests.size)
+        }
+    }
+
+    @Test fun unreadableAmountsAreBlankAndFinancialInconsistenciesAreFlagged() {
+        val json = JSONObject(receipt)
+        json.getJSONArray("items").getJSONObject(1).put("gross_cents", JSONObject.NULL)
+        val reading = AiReceiptProtocol.combine(listOf(AiReceiptProtocol.parse(JSONObject(response(json.toString())), 0)))
+        assertTrue(reading.items.last().amountUncertain)
+        assertTrue(reading.warnings.any { "unreadable" in it })
+        val bogus = json.getJSONArray("items").getJSONObject(0)
+        bogus.put("gross_cents", "400")
+        assertTrue(runCatching { AiReceiptProtocol.parse(JSONObject(response(json.toString())), 0) }.isFailure)
+    }
+
+    private class Mode {
+        @Volatile var value = "ok"
+        val entered = CountDownLatch(1)
+        val cancelled = CountDownLatch(1)
+    }
+
+    private suspend fun fixture(bytes: ByteArray, test: suspend (OpenAiReceiptReview, List<JSONObject>, Mode) -> Unit) {
+        val directory = Files.createTempDirectory(context.cacheDir.toPath(), "vision-test-").toFile()
+        val prefs = "vision-test-${UUID.randomUUID()}"
+        val requests = java.util.Collections.synchronizedList(mutableListOf<JSONObject>())
+        val mode = Mode()
+        val client = OkHttpClient.Builder().addInterceptor { chain ->
+            val request = chain.request()
+            val buffer = Buffer()
+            requireNotNull(request.body).writeTo(buffer)
+            requests.add(JSONObject(buffer.readUtf8()))
+            val (code, body) = when (mode.value) {
+                "bad-key" -> 401 to "{}"
+                "quota" -> 429 to """{"error":{"code":"insufficient_quota"}}"""
+                "malformed" -> 200 to """{"choices":[{"finish_reason":"length"}]}"""
+                "network" -> throw java.io.IOException("Synthetic network failure")
+                "wait" -> {
+                    mode.entered.countDown()
+                    val end = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+                    while (!chain.call().isCanceled() && System.nanoTime() < end) Thread.sleep(20)
+                    if (chain.call().isCanceled()) mode.cancelled.countDown()
+                    throw java.io.IOException("Synthetic cancelled request")
+                }
+                else -> 200 to response(receipt)
+            }
+            Response.Builder().request(request).protocol(Protocol.HTTP_1_1).code(code).message("synthetic")
+                .body(body.toResponseBody("application/json".toMediaType())).build()
+        }.build()
+        val storage = object : DocumentAccess {
+            override suspend fun read(ref: DocumentRef) = ByteArrayInputStream(bytes)
+            override suspend fun store(mimeType: String, input: java.io.InputStream): DocumentRef = error("Unexpected write")
+        }
+        try {
+            test(OpenAiReceiptReview(context, storage, client, File(directory, "key.enc"), prefs), requests, mode)
+        } finally {
+            client.dispatcher.cancelAll()
+            context.deleteSharedPreferences(prefs)
+            directory.deleteRecursively()
+        }
+    }
+
+    private fun userParts(request: JSONObject): List<JSONObject> {
+        val array = request.getJSONArray("messages").getJSONObject(1).getJSONArray("content")
+        return (0 until array.length()).map(array::getJSONObject)
+    }
+
+    private fun jpeg(label: String): ByteArray {
+        val bitmap = Bitmap.createBitmap(400, 600, Bitmap.Config.ARGB_8888)
+        return try {
+            val canvas = Canvas(bitmap)
+            canvas.drawColor(Color.WHITE)
+            canvas.drawText(label, 18f, 120f, Paint(Paint.ANTI_ALIAS_FLAG).apply { color = Color.DKGRAY; textSize = 28f })
+            ByteArrayOutputStream().also { check(bitmap.compress(Bitmap.CompressFormat.JPEG, 94, it)) }.toByteArray()
+        } finally { bitmap.recycle() }
+    }
+
+    private fun response(content: String) = JSONObject()
+        .put("choices", org.json.JSONArray().put(JSONObject().put("finish_reason", "stop")
+            .put("message", JSONObject().put("content", content))))
+        .put("usage", JSONObject().put("prompt_tokens", 2300).put("completion_tokens", 600)).toString()
+
     private companion object {
-        val ReceiptAiSuggestionExpected = mapOf("line" to ClaimKind.VEHICLE)
+        val receipt = """
+            {"merchant":"Synthetic Café","abn":"51824753556","date":"2026-12-04","number":"R-17",
+            "subtotal_cents":700,"gst_cents":36,"total_cents":700,"payment_method":"eftpos",
+            "items":[
+              {"description":"Coffee","gross_cents":400,"gst_cents":36,"quantity":"1","unit_price":"4.00","adjustment":false,"category":"REIMBURSEMENT","account":"General"},
+              {"description":"Milk","gross_cents":300,"gst_cents":0,"quantity":null,"unit_price":null,"adjustment":false,"category":null,"account":null}
+            ],"warnings":[]}
+        """.trimIndent()
     }
 }

@@ -23,7 +23,8 @@ internal data class ReviewLine(
         val tax = cents(gst)
         if (description.isBlank() || total == 0L || !adjustment && total < 0) return null
         if (gst.isNotBlank() && (adjustment || tax == null || tax > total)) return null
-        if (listOf(quantity, unitPrice).any { it.isNotBlank() && it.toBigDecimalOrNull()?.signum() != 1 }) return null
+        if (quantity.isNotBlank() && quantity.toBigDecimalOrNull()?.signum() != 1) return null
+        if (unitPrice.isNotBlank() && unitPrice.toBigDecimalOrNull()?.signum() !in 0..1) return null
         return ReviewedReceiptItem(id, description.trim(), total, tax, quantity.trim().ifBlank { null },
             unitPrice.trim().ifBlank { null }, adjustment)
     }
@@ -66,7 +67,7 @@ internal fun ReviewItems(
                             Checkbox(item.adjustment, { update(item.copy(adjustment = it, gst = if (it) "" else item.gst)) })
                             Text("Discount or refund")
                         }
-                        item.suggestion?.let { Text("Possible claim type: ${it.lowercase()}") }
+                        item.suggestion?.let { Text("Suggestion: $it") }
                         TextButton(onClick = { setItems(items.filterNot { it.id == item.id }); edit = null }) { Text("Remove item") }
                     }
                 }

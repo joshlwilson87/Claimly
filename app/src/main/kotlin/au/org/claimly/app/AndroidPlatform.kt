@@ -16,7 +16,7 @@ import java.util.UUID
 /** Only persisted export results may be shared. No original document paths are exposed. */
 class AndroidPlatform(private val activity: Activity, private val storage: DocumentAccess,
                       private val isRecordedExport: (ExportResult) -> Boolean): ClaimlyPlatform {
-    override val receiptAi: au.org.claimly.ui.ReceiptAi = OpenAiReceiptReview(activity.applicationContext)
+    override val receiptAi: au.org.claimly.ui.ReceiptAi = OpenAiReceiptReview(activity.applicationContext, storage)
     override fun longReceiptIntent() = Intent(activity, LongReceiptActivity::class.java)
     override fun longReceiptResult(data: Intent?): DocumentRef? =
         data?.getStringExtra(LongReceiptActivity.DOCUMENT_ID)?.let(::DocumentRef)
