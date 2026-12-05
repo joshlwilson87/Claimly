@@ -71,22 +71,41 @@ internal class OpenAiReceiptReview(
         val bytes = envelope(false).read(file, "openai-receipt-api-key-v1")
         val key = try { bytes.decodeToString() } finally { bytes.fill(0) }
         val results = mutableListOf<Extraction>()
+        val missing = mutableListOf<Int>()
         suspend fun readBatch(batch: ReceiptImageBatch) {
             onProgress(batch.images.last().ordinal)
             try {
                 results.add(sendBatch(key, batch, results.size))
             } catch (failure: ReceiptResponseException) {
-                if (!failure.canSplit || batch.images.size <= 1) throw failure
+                if (!failure.canSplit) throw failure
+                if (batch.images.size <= 1) {
+                    missing.addAll(batch.images.map { it.ordinal })
+                    return
+                }
                 // At most one subdivision per original batch; never retry auth or quota failures.
                 var preceding = batch.context
                 for (image in batch.images) {
-                    results.add(sendBatch(key, ReceiptImageBatch(preceding, listOf(image)), results.size))
+                    try {
+                        results.add(sendBatch(key, ReceiptImageBatch(preceding, listOf(image)), results.size))
+                    } catch (sectionFailure: ReceiptResponseException) {
+                        if (!sectionFailure.canSplit) throw sectionFailure
+                        missing.add(image.ordinal)
+                    }
                     preceding = image
                 }
             }
         }
         images.read(document) { batch -> readBatch(batch) }
-        AiReceiptProtocol.combine(results).also { cached = document to it }
+        if (results.isEmpty()) throw ReceiptResponseException("AI could not complete any receipt sections. Retry or read offline.")
+        val combined = AiReceiptProtocol.combine(results)
+        if (missing.isNotEmpty()) {
+            // Never prefill transaction totals from an incomplete receipt. Do not cache partial readings.
+            combined.copy(
+                totals = emptyList(), taxes = emptyList(),
+                warnings = listOf("Incomplete AI reading: sections " + missing.joinToString(", ") +
+                    " were not read. Check the original receipt, enter the final total and GST manually, and review missing items.") + combined.warnings
+            )
+        } else combined.also { cached = document to it }
     }
 
     internal suspend fun sendBatch(key: String, batch: ReceiptImageBatch, number: Int): Extraction {
