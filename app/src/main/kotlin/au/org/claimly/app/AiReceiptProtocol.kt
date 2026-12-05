@@ -6,6 +6,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.time.LocalDate
 
+internal class ReceiptResponseException(message: String, val canSplit: Boolean = false) : java.io.IOException(message)
+
 internal object AiReceiptProtocol {
     const val MODEL = "gpt-5.4-mini"
     private val accounts = setOf("General", "Youth", "Production", "QuHACKK")
@@ -88,28 +90,38 @@ internal object AiReceiptProtocol {
         val choices = response.getJSONArray("choices")
         require(choices.length() == 1)
         val choice = choices.getJSONObject(0)
-        require(choice.getString("finish_reason") == "stop") { "AI reading was incomplete." }
+        when (choice.optString("finish_reason")) {
+            "stop" -> Unit
+            "length" -> throw ReceiptResponseException("AI reached its output limit.", true)
+            "content_filter" -> throw ReceiptResponseException("AI response was filtered.")
+            else -> throw ReceiptResponseException("AI returned an invalid completion status.")
+        }
         val message = choice.getJSONObject("message")
-        require(message.isNull("refusal")) { "AI could not read this receipt." }
+        if (!message.isNull("refusal")) throw ReceiptResponseException("AI declined to read this receipt.")
         val json = JSONObject(message.get("content") as String)
-        require(json.keys().asSequence().toSet() == summaryFields)
         val warnings = mutableListOf<String>()
+        if (!json.keys().asSequence().toSet().containsAll(summaryFields)) warnings.add("Some receipt fields were missing from the AI response.")
         fun optionalText(row: JSONObject, key: String, length: Int): String? {
             if (row.isNull(key)) return null
-            return clean(row.get(key), length)
+            return runCatching { clean(row.get(key), length) }.getOrElse {
+                warnings.add("Review the invalid " + key.replace('_', ' ') + " field.")
+                null
+            }
         }
         fun amount(row: JSONObject, key: String, signed: Boolean = false): Long? {
-            val value = row.get(key)
-            if (value == JSONObject.NULL) return null
-            require(value is Int || value is Long)
-            val cents = (value as Number).toLong()
-            require(cents in (if (signed) -100_000_000_000L else 0L)..100_000_000_000L)
+            val value = row.opt(key)
+            if (value == null || value == JSONObject.NULL) return null
+            val cents = if (value is Int || value is Long) (value as Number).toLong() else null
+            if (cents == null || cents !in (if (signed) -100_000_000_000L else 0L)..100_000_000_000L) {
+                warnings.add("Review the invalid " + key.replace('_', ' ') + " amount.")
+                return null
+            }
             return cents
         }
         fun decimal(row: JSONObject, key: String, quantity: Boolean): String? =
-            optionalText(row, key, 24)?.also {
-                require(numberPattern.matches(it))
-                if (quantity) require(it.toBigDecimal().signum() > 0)
+            optionalText(row, key, 24)?.let {
+                if (numberPattern.matches(it) && (!quantity || it.toBigDecimal().signum() > 0)) it
+                else { warnings.add("Review the invalid " + key.replace('_', ' ') + " field."); null }
             }
         val abn = optionalText(json, "abn", 24)?.filterNot(Char::isWhitespace)?.let {
             if (it.matches(Regex("[0-9]{11}"))) it else {
@@ -123,44 +135,67 @@ internal object AiReceiptProtocol {
                 null
             }
         }
-        val lines = json.getJSONArray("items")
-        require(lines.length() <= 250)
+        val lines = json.optJSONArray("items") ?: JSONArray().also { warnings.add("AI did not provide a valid item list.") }
+        if (lines.length() > 250) throw ReceiptResponseException("AI returned too many items in one batch.", true)
         val items = (0 until lines.length()).mapNotNull { index ->
-            val item = lines.getJSONObject(index)
-            require(item.keys().asSequence().toSet() == itemFields)
-            val section = item.get("section") as? Int ?: error("Invalid receipt section")
-            if (section == batch.context?.ordinal) {
+            val item = lines.optJSONObject(index) ?: run {
+                warnings.add("An invalid item row was omitted. Check the original."); return@mapNotNull null
+            }
+            val section = item.opt("section") as? Int
+            if (section != null && section == batch.context?.ordinal) {
                 warnings.add("A line from a context-only section was omitted. Check overlap in the original.")
                 return@mapNotNull null
             }
-            require(section in allowedSections) { "Invalid receipt section" }
+            if (section == null || section !in allowedSections) {
+                warnings.add("An item with uncertain section provenance was omitted. Check the original.")
+                return@mapNotNull null
+            }
             val gross = amount(item, "gross_cents", signed = true)
-            val adjustment = item.get("adjustment") as Boolean
+            val adjustment = (item.opt("adjustment") as? Boolean) ?: run {
+                warnings.add("Review an item with uncertain adjustment status.")
+                gross?.let { it < 0 } ?: false
+            }
             val gst = amount(item, "gst_cents")
-            val kind = optionalText(item, "category", 20)?.let(ClaimKind::valueOf)
-            val account = optionalText(item, "account", 20)
-            require(account == null || account in accounts)
+            val kind = optionalText(item, "category", 20)?.let {
+                runCatching { ClaimKind.valueOf(it) }.getOrElse { warnings.add("Review an unknown category suggestion."); null }
+            }
+            val account = optionalText(item, "account", 20)?.let {
+                if (it in accounts) it else { warnings.add("Review an unknown account suggestion."); null }
+            }
+            val description = optionalText(item, "description", 240) ?: run {
+                warnings.add("An item without a readable description was omitted. Check the original.")
+                return@mapNotNull null
+            }
             val taxIssue = gst != null && (adjustment || gross == null || gst > gross)
             if (taxIssue) warnings.add("A line has GST that needs checking.")
             ItemCandidate(
-                "ai-$batchNumber-$index", clean(item.get("description"), 240), gross ?: 0L,
+                "ai-$batchNumber-$index", description, gross ?: 0L,
                 gst.takeUnless { taxIssue }, emptyList(), adjustment || (gross ?: 0) < 0,
                 decimal(item, "quantity", true), decimal(item, "unit_price", false), kind,
                 amountUncertain = gross == null, suggestedAccount = account
             )
         }
-        val modelWarnings = json.getJSONArray("warnings")
-        require(modelWarnings.length() <= 30)
-        for (i in 0 until modelWarnings.length()) warnings.add(clean(modelWarnings.get(i), 240))
-        val payment = optionalText(json, "payment_method", 24)
-        require(payment == null || payment in paymentMethods)
+        val modelWarnings = json.optJSONArray("warnings") ?: JSONArray()
+        for (i in 0 until minOf(modelWarnings.length(), 30)) {
+            runCatching { clean(modelWarnings.get(i), 240) }.getOrNull()?.let(warnings::add)
+        }
+        val payment = optionalText(json, "payment_method", 24)?.let {
+            if (it in paymentMethods) it else { warnings.add("Review the unknown payment method."); null }
+        }
+        val total = amount(json, "total_cents")
+        val tax = amount(json, "gst_cents")
+        val merchant = optionalText(json, "merchant", 160)
+        val details = ReceiptDetails(abn, optionalText(json, "number", 80), amount(json, "subtotal_cents", signed = true), payment)
+        if (total == null && merchant == null && date == null && items.isEmpty() && tax == null && details.subtotalCents == null) {
+            throw ReceiptResponseException("AI returned no usable receipt information.", true)
+        }
         return Extraction(
-            listOfNotNull(amount(json, "total_cents")?.let { Candidate(it) }),
-            listOfNotNull(amount(json, "gst_cents")?.let { Candidate(it) }),
+            listOfNotNull(total?.let { Candidate(it) }),
+            listOfNotNull(tax?.let { Candidate(it) }),
             listOfNotNull(date?.let { Candidate(it) }),
-            listOfNotNull(optionalText(json, "merchant", 160)?.let { Candidate(it) }),
+            listOfNotNull(merchant?.let { Candidate(it) }),
             items, warnings.distinct(),
-            ReceiptDetails(abn, optionalText(json, "number", 80), amount(json, "subtotal_cents", signed = true), payment)
+            details
         )
     }
 
