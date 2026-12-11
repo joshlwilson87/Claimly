@@ -92,7 +92,7 @@ internal fun batchNames(batches: List<Batch>): Map<String, String> {
     return batches.associate { batch ->
         val number = counts.getOrDefault(batch.kind, 0) + 1
         counts[batch.kind] = number
-        batch.id to "${batch.kind.label()} claim $number"
+        batch.id to (batch.name ?: "${batch.kind.label()} claim $number")
     }
 }
 
