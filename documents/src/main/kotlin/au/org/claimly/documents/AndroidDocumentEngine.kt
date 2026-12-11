@@ -160,7 +160,7 @@ class AndroidDocumentEngine(private val access: DocumentAccess, private val cach
                     if (entry.masks.none { it.page == i }) {
                         pdf.jpegPage(sheet.width,sheet.height) { out ->
                             context.ensureActive()
-                            check(sheet.compress(Bitmap.CompressFormat.JPEG, 85, out)) { "Could not compress supporting receipt page" }
+                            check(sheet.compress(Bitmap.CompressFormat.JPEG, 75, out)) { "Could not compress supporting receipt page" }
                             context.ensureActive()
                         }
                     } else pdf.page(sheet.width,sheet.height) { y,row ->
