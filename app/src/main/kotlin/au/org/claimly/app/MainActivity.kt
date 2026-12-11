@@ -84,6 +84,7 @@ class MainActivity : FragmentActivity() {
                 var percent by remember { mutableStateOf<String?>(null) }
                 var lockRequired by remember { mutableStateOf<Boolean?>(null) }
                 var unlocked by remember { mutableStateOf(false) }
+                var updatesOpen by remember { mutableStateOf(false) }
                 var revision by remember { mutableIntStateOf(0) }
                 LaunchedEffect(services, revision) {
                     val config = services.access { services.configuration.settings() }
@@ -98,10 +99,13 @@ class MainActivity : FragmentActivity() {
                         setup = null
                         revision++
                     }
-                    false -> ClaimlyRoot(
+                    false -> {
+                        ClaimlyRoot(
                         services.ledger, services.storage, ready.documents.engine, services.configuration,
-                        platform, percent, services
-                    ) { setup = true }
+                        platform, percent, services, onUpdates = { updatesOpen = true }
+                        ) { setup = true }
+                        if (updatesOpen) LocalUpdateDialog(this@MainActivity) { updatesOpen = false }
+                    }
                     null -> CircularProgressIndicator()
                 }
             } else MaterialTheme {
