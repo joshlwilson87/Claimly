@@ -25,9 +25,9 @@ import java.util.UUID
 private fun id() = UUID.randomUUID().toString()
 
 @Composable
-fun ClaimlyApp(actions: ClaimActions, platform: ClaimlyPlatform? = null, vehiclePercent: String? = null, onSettings: (() -> Unit)? = null) {
+fun ClaimlyApp(actions: ClaimActions, platform: ClaimlyPlatform? = null, vehiclePercent: String? = null, onSettings: (() -> Unit)? = null, onUpdates: (() -> Unit)? = null) {
     ClaimlyTheme {
-        ClaimlyHome(actions, platform, vehiclePercent, onSettings)
+        ClaimlyHome(actions, platform, vehiclePercent, onSettings, onUpdates)
     }
 }
 
@@ -36,7 +36,8 @@ private fun ClaimlyHome(
     actions: ClaimActions,
     platform: ClaimlyPlatform?,
     vehiclePercent: String?,
-    onSettings: (() -> Unit)?
+    onSettings: (() -> Unit)?,
+    onUpdates: (() -> Unit)?
 ) {
     val scope=rememberCoroutineScope()
     val context=LocalContext.current
@@ -455,6 +456,11 @@ private fun ClaimlyHome(
                         onSettings?.let { open ->
                             Panel("Privacy and templates") {
                                 ActionTile("Private settings and templates", !busy, open, Modifier.fillMaxWidth())
+                            }
+                        }
+                        onUpdates?.let { open ->
+                            Panel("App updates") {
+                                ActionTile("Claimly updates", !busy, open, Modifier.fillMaxWidth())
                             }
                         }
                         Panel("Reimbursement accounts") {
