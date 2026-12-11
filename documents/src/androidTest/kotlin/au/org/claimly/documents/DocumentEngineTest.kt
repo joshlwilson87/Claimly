@@ -18,7 +18,8 @@ class DocumentEngineTest {
     private val cache = instrumentation.targetContext.cacheDir
     private class Access(private val assets: android.content.res.AssetManager): DocumentAccess {
         val stored = mutableListOf<ByteArray>()
-        override suspend fun read(ref: DocumentRef): InputStream = assets.open(ref.id)
+        val synthetic = mutableMapOf<String, ByteArray>()
+        override suspend fun read(ref: DocumentRef): InputStream = synthetic[ref.id]?.inputStream() ?: assets.open(ref.id)
         override suspend fun store(mimeType: String, input: InputStream): DocumentRef {
             assertEquals("application/pdf", mimeType)
             stored.add(input.readBytes())
@@ -88,6 +89,61 @@ class DocumentEngineTest {
             }
         } finally { file.delete() }
     }
+    @Test fun photographicLongReceiptsProduceEmailSizedExport() = runBlocking {
+        val bitmap = android.graphics.Bitmap.createBitmap(1500, 2000, android.graphics.Bitmap.Config.ARGB_8888)
+        val jpeg = try {
+            val random = java.util.Random(123)
+            val row = IntArray(bitmap.width)
+            for (y in 0 until bitmap.height) {
+                for (x in row.indices) {
+                    val tone = 190 + random.nextInt(66)
+                    row[x] = Color.rgb(tone, tone, tone)
+                }
+                bitmap.setPixels(row, 0, row.size, 0, y, row.size, 1)
+            }
+            val canvas = android.graphics.Canvas(bitmap)
+            val paint = android.graphics.Paint(android.graphics.Paint.ANTI_ALIAS_FLAG).apply {
+                color = Color.BLACK; textSize = 30f
+            }
+            for (y in 80..1900 step 65) canvas.drawText("SYNTHETIC RECEIPT  ITEM  12.34", 100f, y.toFloat(), paint)
+            ByteArrayOutputStream().also { assertTrue(bitmap.compress(android.graphics.Bitmap.CompressFormat.JPEG, 95, it)) }.toByteArray()
+        } finally { bitmap.recycle() }
+        val sections = ByteArrayOutputStream().also { output ->
+            val writer = SectionPdf(output)
+            repeat(5) { writer.page(jpeg, 1500, 2000, 1) }
+            writer.finish()
+        }.toByteArray()
+        access.synthetic["long-a.pdf"] = sections
+        access.synthetic["long-b.pdf"] = sections
+        engine.compileSupportingPdf(listOf(
+            entry("long-a.pdf").copy(reference = "A"),
+            entry("long-b.pdf").copy(reference = "B"),
+            entry("two-pages.pdf").copy(reference = "C")
+        ))
+        val bytes = access.stored.single()
+        assertTrue("Expected email-sized PDF, got ${bytes.size} bytes", bytes.size < 8 * 1024 * 1024)
+        assertTrue(String(bytes, Charsets.ISO_8859_1).contains("/Filter /DCTDecode"))
+        val file = File.createTempFile("claimly-compact-", ".pdf", cache)
+        try {
+            file.writeBytes(bytes)
+            PdfRenderer(ParcelFileDescriptor.open(file, ParcelFileDescriptor.MODE_READ_ONLY)).use { renderer ->
+                assertEquals(12, renderer.pageCount)
+                for (index in 0 until renderer.pageCount) renderer.openPage(index).use { page ->
+                    val rendered = android.graphics.Bitmap.createBitmap(595, 842, android.graphics.Bitmap.Config.ARGB_8888)
+                    try {
+                        rendered.eraseColor(Color.WHITE)
+                        page.render(rendered, null, null, PdfRenderer.Page.RENDER_MODE_FOR_PRINT)
+                        assertTrue((100..700 step 3).any { y ->
+                            (50..545 step 3).any { x -> Color.red(rendered.getPixel(x, y)) < 100 }
+                        })
+                    } finally { rendered.recycle() }
+                }
+            }
+        } finally { file.delete() }
+        assertArrayEquals(sections, access.synthetic.getValue("long-a.pdf"))
+        assertArrayEquals(sections, access.synthetic.getValue("long-b.pdf"))
+    }
+
     @Test fun malformedExportsNeverStored() = runBlocking {
         for(name in listOf("broken.pdf","broken.png")) {
             val result=runCatching { engine.compileSupportingPdf(listOf(entry(name))) }
