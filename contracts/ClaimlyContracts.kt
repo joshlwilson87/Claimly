@@ -21,7 +21,7 @@ data class Allocation(val itemId: String, val grossCents: Long, val gstCents: Lo
 data class Expense(val id: String, val invoiceId: String, val kind: ClaimKind, val date: String, val description: String, val grossCents: Long, val gstCents: Long?, val account: String?, val businessPercent: String?, val allocations: List<Allocation> = emptyList(), val masks: List<PageRect> = emptyList())
 data class Batch(val id: String, val kind: BatchKind, val state: BatchState, val expenses: List<Expense>)
 data class SupportingEntry(val document: DocumentRef, val reference: String, val description: String, val grossCents: Long, val claimGstCents: Long, val masks: List<PageRect>)
-data class ExportResult(val workbooks: List<DocumentRef>, val supportingPdfs: List<DocumentRef>)
+data class ExportResult(val workbooks: List<DocumentRef>, val supportingPdfs: List<DocumentRef>, val name: String? = null)
 interface DocumentAccess { suspend fun read(ref: DocumentRef): java.io.InputStream; suspend fun store(mimeType: String, input: java.io.InputStream): DocumentRef }
 interface DocumentEngine { suspend fun extract(document: DocumentRef): Extraction; suspend fun preview(document: DocumentRef, page: Int, masks: List<PageRect>): ByteArray; suspend fun compileSupportingPdf(entries: List<SupportingEntry>): DocumentRef }
 interface ClaimActions {
@@ -40,6 +40,7 @@ interface ClaimActions {
     suspend fun removeExpense(batchId: String, expenseId: String)
     suspend fun preview(document: DocumentRef, page: Int, masks: List<PageRect>): ByteArray
     suspend fun recordedExport(batchId: String): ExportResult? = null
+    suspend fun exportNamed(batchId: String, name: String): ExportResult = export(batchId)
     suspend fun export(batchId: String): ExportResult
     suspend fun transition(batchId: String, target: BatchState)
     suspend fun accounts(): List<String>
