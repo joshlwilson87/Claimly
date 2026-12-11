@@ -15,7 +15,28 @@ fun main() {
  reject { l.transition(b.id,BatchState.PAID) }
  reject { l.recordExport(b,ExportResult(listOf(DocumentRef("w")),listOf(DocumentRef("p")))) }
  l.recordExport(l.snapshot().batches.getValue(b.id),ExportResult(listOf(DocumentRef("w")),listOf(DocumentRef("p"))))
- reject { l.removeExpense(b.id,e.id) }; l.transition(b.id,BatchState.SUBMITTED); l.transition(b.id,BatchState.PAID)
+ val before = l.snapshot().batches.getValue(b.id)
+ val oldExport = l.snapshot().exports.getValue(b.id)
+ val renamed = l.renameExport(b.id," December MDBA ")
+ test(renamed == oldExport.copy(name="December MDBA"))
+ test(l.snapshot().batches.getValue(b.id) == before)
+ test(l.snapshot().exports.getValue(b.id) == renamed)
+ reject { l.renameExport(b.id,"  ") }
+ reject { l.removeExpense(b.id,e.id) }
+ l.transition(b.id,BatchState.DRAFT)
+ test(l.snapshot().batches.getValue(b.id) == before.copy(state=BatchState.DRAFT))
+ test(b.id !in l.snapshot().exports)
+ reject { l.renameExport(b.id,"Draft") }
+ l.saveExpense(b.id,e)
+ val fresh = ExportResult(listOf(DocumentRef("w2")),listOf(DocumentRef("p2")),"Corrected")
+ l.recordExport(l.snapshot().batches.getValue(b.id),fresh)
+ test(l.snapshot().exports.getValue(b.id) == fresh)
+ l.transition(b.id,BatchState.SUBMITTED)
+ reject { l.transition(b.id,BatchState.DRAFT) }
+ test(l.renameExport(b.id,"Submitted copy") == fresh.copy(name="Submitted copy"))
+ test(l.snapshot().batches.getValue(b.id).state == BatchState.SUBMITTED)
+ l.transition(b.id,BatchState.PAID)
+ reject { l.transition(b.id,BatchState.DRAFT) }
  test(l.snapshot().batches.getValue(b.id).state == BatchState.PAID)
  reject { l.saveExpense(c.id,e.copy(id="f")) }; l.addAccount("Other"); reject { l.addAccount("other") }
  println("$checks ledger checks passed")
