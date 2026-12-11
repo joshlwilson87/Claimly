@@ -135,7 +135,7 @@ class AndroidDocumentEngine(private val access: DocumentAccess, private val cach
     override suspend fun compileSupportingPdf(entries:List<SupportingEntry>):DocumentRef=operation {
         require(entries.size in 1..100) { "Supporting export requires 1–100 entries" }; require(entries.map { it.reference }.distinct().size==entries.size); require(entries.all { it.grossCents>=0 && it.claimGstCents in 0..it.grossCents })
         val tmp=scratch.create(true)
-        try { BoundedOutput(tmp.outputStream(), 256L*1024*1024).buffered().use { output ->
+        try { BoundedOutput(tmp.outputStream(), 31L*1024*1024).buffered().use { output ->
             val pdf=RasterPdfWriter(output)
             for(entry in entries) { source(entry.document) { f ->
                 val density = if (isSectionPdf(f)) 3 else 2
@@ -157,7 +157,13 @@ class AndroidDocumentEngine(private val access: DocumentAccess, private val cach
                         outputCanvas.drawRect(q.left.toFloat(),q.top.toFloat(),q.right.toFloat(),q.bottom.toFloat(),opaque)
                     }
                     val pixels=IntArray(sheet.width); val context=coroutineContext
-                    pdf.page(sheet.width,sheet.height) { y,row ->
+                    if (entry.masks.none { it.page == i }) {
+                        pdf.jpegPage(sheet.width,sheet.height) { out ->
+                            context.ensureActive()
+                            check(sheet.compress(Bitmap.CompressFormat.JPEG, 85, out)) { "Could not compress supporting receipt page" }
+                            context.ensureActive()
+                        }
+                    } else pdf.page(sheet.width,sheet.height) { y,row ->
                         context.ensureActive(); sheet.getPixels(pixels,0,sheet.width,0,y,sheet.width,1)
                         for(x in pixels.indices){val v=pixels[x];row[x*3]=(v shr 16).toByte();row[x*3+1]=(v shr 8).toByte();row[x*3+2]=v.toByte()}
                     }
