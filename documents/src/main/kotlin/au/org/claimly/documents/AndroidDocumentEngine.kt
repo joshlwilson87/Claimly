@@ -135,7 +135,7 @@ class AndroidDocumentEngine(private val access: DocumentAccess, private val cach
     override suspend fun compileSupportingPdf(entries:List<SupportingEntry>):DocumentRef=operation {
         require(entries.size in 1..100) { "Supporting export requires 1–100 entries" }; require(entries.map { it.reference }.distinct().size==entries.size); require(entries.all { it.grossCents>=0 && it.claimGstCents in 0..it.grossCents })
         val tmp=scratch.create(true)
-        try { BoundedOutput(tmp.outputStream(), 31L*1024*1024).buffered().use { output ->
+        try { BoundedOutput(tmp.outputStream(), 31L*1024*1024, "Supporting PDF exceeds 31 MiB even after compression. Split this claim into smaller batches; original receipts are unchanged.").buffered().use { output ->
             val pdf=RasterPdfWriter(output)
             for(entry in entries) { source(entry.document) { f ->
                 val density = if (isSectionPdf(f)) 3 else 2
