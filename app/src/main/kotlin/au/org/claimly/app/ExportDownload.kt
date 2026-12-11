@@ -20,12 +20,12 @@ internal class ExportDownload(
             Kind.SUPPORTING_PDF -> storage.read(result.supportingPdfs[index]).use { it.copyTo(destination) }
             Kind.ZIP -> ZipOutputStream(destination).use { zip ->
                 result.workbooks.forEachIndexed { i, ref ->
-                    zip.putNextEntry(ZipEntry("Claim-${i + 1}.xlsx"))
+                    zip.putNextEntry(ZipEntry(result.name?.let { ExportNames.workbook(it, i, result.workbooks.size) } ?: "Claim-${i + 1}.xlsx"))
                     storage.read(ref).use { it.copyTo(zip) }
                     zip.closeEntry()
                 }
                 result.supportingPdfs.forEachIndexed { i, ref ->
-                    zip.putNextEntry(ZipEntry("Supporting-${i + 1}.pdf"))
+                    zip.putNextEntry(ZipEntry(result.name?.let { ExportNames.pdf(it, i, result.supportingPdfs.size) } ?: "Supporting-${i + 1}.pdf"))
                     storage.read(ref).use { it.copyTo(zip) }
                     zip.closeEntry()
                 }
