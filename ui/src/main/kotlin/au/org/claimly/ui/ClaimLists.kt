@@ -1,5 +1,7 @@
 package au.org.claimly.ui
 
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -68,12 +70,14 @@ private fun ReceiptStatus.label() = when (this) {
 
 internal fun BatchState.label() = name.lowercase().replaceFirstChar { it.uppercase() }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 internal fun ClaimsList(
     batches: List<Batch>,
     names: Map<String, String>,
     busy: Boolean,
     onCreate: () -> Unit,
+    onActions: (Batch) -> Unit = {},
     onOpen: (Batch) -> Unit
 ) {
     Text("Claims", style = MaterialTheme.typography.headlineSmall)
@@ -85,9 +89,12 @@ internal fun ClaimsList(
             val heading = if (state == BatchState.DRAFT) "Drafts" else state.label()
             Text("$heading (${group.size})", style = MaterialTheme.typography.titleMedium)
             group.forEach { batch ->
-                OutlinedCard(onClick = { onOpen(batch) }, enabled = !busy, modifier = Modifier.fillMaxWidth()) {
+                OutlinedCard(modifier = Modifier.fillMaxWidth().combinedClickable(enabled = !busy, onClick = { onOpen(batch) }, onLongClick = { onActions(batch) }, onLongClickLabel = "Claim actions")) {
                     Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                        Text(names.getValue(batch.id), style = MaterialTheme.typography.titleMedium)
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
+                            Text(names.getValue(batch.id), Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                            TextButton(enabled = !busy, onClick = { onActions(batch) }) { Text("⋯") }
+                        }
                         Text(batch.amountSummary(), style = MaterialTheme.typography.bodyMedium)
                     }
                 }
