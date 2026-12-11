@@ -42,8 +42,8 @@ class AndroidPlatform(private val activity: Activity, private val storage: Docum
                 require(isRecordedExport(result)) { "Only recorded claim exports can be shared" }
                 require(result.workbooks.isNotEmpty() && result.workbooks.size == result.supportingPdfs.size)
                 check(folder.mkdirs())
-                val files = result.workbooks.mapIndexed { i, ref -> ref to "Claim-${i+1}.xlsx" } +
-                    result.supportingPdfs.mapIndexed { i, ref -> ref to "Supporting-${i+1}.pdf" }
+                val files = result.workbooks.mapIndexed { i, ref -> ref to (result.name?.let { ExportNames.workbook(it, i, result.workbooks.size) } ?: "Claim-${i+1}.xlsx") } +
+                    result.supportingPdfs.mapIndexed { i, ref -> ref to (result.name?.let { ExportNames.pdf(it, i, result.supportingPdfs.size) } ?: "Supporting-${i+1}.pdf") }
                 ArrayList(files.map { (ref, name) ->
                     val file = File(folder, name)
                     storage.read(ref).use { input -> file.outputStream().use { input.copyTo(it) } }
