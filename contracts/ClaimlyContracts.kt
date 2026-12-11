@@ -22,6 +22,15 @@ data class Expense(val id: String, val invoiceId: String, val kind: ClaimKind, v
 data class Batch(val id: String, val kind: BatchKind, val state: BatchState, val expenses: List<Expense>)
 data class SupportingEntry(val document: DocumentRef, val reference: String, val description: String, val grossCents: Long, val claimGstCents: Long, val masks: List<PageRect>)
 data class ExportResult(val workbooks: List<DocumentRef>, val supportingPdfs: List<DocumentRef>, val name: String? = null)
+/** One naming rule for downloads, ZIP entries and shared attachments. */
+object ExportNames {
+    fun stem(name: String): String = name.trim().replace(Regex("[^\\p{L}\\p{N} _-]+"), "-")
+        .trim(' ', '-', '_').take(100).trimEnd().ifBlank { "Claim" }
+    fun workbook(name: String, index: Int, count: Int): String =
+        stem(name) + (if (count > 1) " - Part ${index + 1}" else "") + ".xlsx"
+    fun pdf(name: String, index: Int, count: Int): String =
+        stem(name) + " - Receipts" + (if (count > 1) " - Part ${index + 1}" else "") + ".pdf"
+}
 interface DocumentAccess { suspend fun read(ref: DocumentRef): java.io.InputStream; suspend fun store(mimeType: String, input: java.io.InputStream): DocumentRef }
 interface DocumentEngine { suspend fun extract(document: DocumentRef): Extraction; suspend fun preview(document: DocumentRef, page: Int, masks: List<PageRect>): ByteArray; suspend fun compileSupportingPdf(entries: List<SupportingEntry>): DocumentRef }
 interface ClaimActions {
