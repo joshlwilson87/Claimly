@@ -48,6 +48,7 @@ class ClaimService(private val ledger: Ledger, private val storage: DocumentAcce
     override suspend fun addAccount(name: String) = ledger.addAccount(name)
     override suspend fun transition(batchId: String, target: BatchState) = ledger.transition(batchId, target)
     override suspend fun recordedExport(batchId: String): ExportResult? = ledger.snapshot().exports[batchId]
+    override suspend fun renameExport(batchId: String, name: String): ExportResult = ledger.renameExport(batchId, name)
     override suspend fun export(batchId: String): ExportResult = exportInternal(batchId, null)
     override suspend fun exportNamed(batchId: String, name: String): ExportResult = exportInternal(batchId, name.trim().also { require(it.length in 1..100 && it.none(Char::isISOControl)) })
     private suspend fun exportInternal(batchId: String, name: String?): ExportResult {
