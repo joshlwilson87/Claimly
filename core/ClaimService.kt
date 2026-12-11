@@ -48,7 +48,9 @@ class ClaimService(private val ledger: Ledger, private val storage: DocumentAcce
     override suspend fun addAccount(name: String) = ledger.addAccount(name)
     override suspend fun transition(batchId: String, target: BatchState) = ledger.transition(batchId, target)
     override suspend fun recordedExport(batchId: String): ExportResult? = ledger.snapshot().exports[batchId]
-    override suspend fun export(batchId: String): ExportResult {
+    override suspend fun export(batchId: String): ExportResult = exportInternal(batchId, null)
+    override suspend fun exportNamed(batchId: String, name: String): ExportResult = exportInternal(batchId, name.trim().also { require(it.length in 1..100 && it.none(Char::isISOControl)) })
+    private suspend fun exportInternal(batchId: String, name: String?): ExportResult {
         val snapshot = ledger.snapshot()
         val batch = snapshot.batches.getValue(batchId)
         snapshot.exports[batchId]?.let { return it }
@@ -62,7 +64,7 @@ class ClaimService(private val ledger: Ledger, private val storage: DocumentAcce
             books += bytes.inputStream().use { storage.store("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", it) }
             pdfs += documents.compileSupportingPdf(entries)
         }
-        val result = ExportResult(books.toList(), pdfs.toList())
+        val result = ExportResult(books.toList(), pdfs.toList(), name)
         ledger.recordExport(batch, result)
         return result
     }
