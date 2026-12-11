@@ -29,9 +29,34 @@ internal class RemoteUpdateSource(
         }
     }
 
+    // GitHub release downloads redirect to short-lived signed CDN URLs.
+    // Follow only HTTPS redirects from this repository's release path to GitHub's asset CDN.
+    private fun request(url: HttpUrl, accept: String? = null): okhttp3.Response {
+        val github = url.host == "github.com" &&
+            url.encodedPath.startsWith("/joshlwilson87/Claimly/releases/download/", ignoreCase = true)
+        var current = url
+        repeat(5) {
+            val builder = Request.Builder().url(current)
+            accept?.let { builder.header("Accept", it) }
+            val response = client.newCall(builder.build()).execute()
+            if (response.code !in setOf(301, 302, 303, 307, 308)) return response
+            val next = response.header("Location")?.let { current.resolve(it) }
+            response.close()
+            require(github && next != null && next.isHttps && next.port == 443 &&
+                next.username.isEmpty() && next.password.isEmpty() && next.fragment == null &&
+                (next.host == "release-assets.githubusercontent.com" ||
+                    next.host == "objects.githubusercontent.com" ||
+                    (next.host == "github.com" && next.encodedPath.startsWith("/joshlwilson87/Claimly/releases/download/", ignoreCase = true)))) {
+                "Unexpected update redirect."
+            }
+            current = next
+        }
+        error("Too many update redirects.")
+    }
+
     suspend fun check(feed: String): Release? = withContext(Dispatchers.IO) {
         val url = https(feed)
-        client.newCall(Request.Builder().url(url).header("Accept", "application/json").build()).execute().use { response ->
+        request(url, "application/json").use { response ->
             require(response.isSuccessful) { "Update check failed (HTTP ${response.code})." }
             val body = checkNotNull(response.body)
             val source = body.source()
@@ -59,7 +84,7 @@ internal class RemoteUpdateSource(
         try {
             val digest = MessageDigest.getInstance("SHA-256")
             var count = 0L
-            client.newCall(Request.Builder().url(release.url).build()).execute().use { response ->
+            request(release.url).use { response ->
                 require(response.isSuccessful) { "Update download failed (HTTP ${response.code})." }
                 checkNotNull(response.body).byteStream().use { input ->
                     var percent = 0
