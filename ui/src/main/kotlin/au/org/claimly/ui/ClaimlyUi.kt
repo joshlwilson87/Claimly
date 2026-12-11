@@ -268,6 +268,48 @@ private fun ClaimlyHome(
     var discardDialog by remember { mutableStateOf(false) }
     var confirmation by remember { mutableStateOf<Pair<String, suspend ()->Unit>?>(null) }
     fun confirm(message:String, operation:suspend ()->Unit) { confirmation=message to operation }
+    var actionBatchId by rememberSaveable { mutableStateOf<String?>(null) }
+    var renameBatchId by rememberSaveable { mutableStateOf<String?>(null) }
+    var claimName by rememberSaveable { mutableStateOf("") }
+    fun openRename(batch: Batch) {
+        claimName = names.getValue(batch.id)
+        renameBatchId = batch.id
+    }
+    batches.firstOrNull { it.id == actionBatchId }?.let { batch ->
+        AlertDialog(onDismissRequest = { actionBatchId = null }, title = { Text(names.getValue(batch.id)) },
+            text = {
+                Column {
+                    TextButton(enabled = !busy, onClick = { actionBatchId = null; openRename(batch) }) { Text("Rename") }
+                    if (batch.state == BatchState.EXPORTED) TextButton(enabled = !busy, onClick = {
+                        actionBatchId = null
+                        confirm("Return this claim to draft? You will need to export it again.") {
+                            actions.transition(batch.id, BatchState.DRAFT); refresh()
+                        }
+                    }) { Text("Return to draft") }
+                    if (batch.state == BatchState.DRAFT) TextButton(enabled = !busy, onClick = {
+                        actionBatchId = null
+                        confirm("Delete this draft? Its receipts remain available and its allocations are released.") {
+                            actions.deleteDraft(batch.id); refresh()
+                        }
+                    }) { Text("Delete draft") }
+                }
+            }, confirmButton = { TextButton(onClick = { actionBatchId = null }) { Text("Close") } })
+    }
+    batches.firstOrNull { it.id == renameBatchId }?.let { batch ->
+        AlertDialog(onDismissRequest = { renameBatchId = null }, title = { Text("Rename claim") },
+            text = { Column {
+                OutlinedTextField(value = claimName, onValueChange = { claimName = it.take(100) },
+                    label = { Text("Claim name") }, singleLine = true)
+                Text("Used for the claim and its exported files.")
+            } },
+            confirmButton = { TextButton(enabled = !busy && claimName.isNotBlank() && claimName.none(Char::isISOControl), onClick = {
+                val name = claimName.trim(); renameBatchId = null
+                run { actions.renameBatch(batch.id, name); refresh()
+                    if (batchId == batch.id) exported = actions.recordedExport(batch.id)
+                }
+            }) { Text("Save") } },
+            dismissButton = { TextButton(onClick = { renameBatchId = null }) { Text("Cancel") } })
+    }
     confirmation?.let { (message, operation) ->
         AlertDialog(onDismissRequest={confirmation=null},title={Text("Confirm change")},text={Text(message)},confirmButton={TextButton(enabled=!busy,onClick={confirmation=null; run(operation)}){Text("Confirm")}},dismissButton={TextButton(onClick={confirmation=null}){Text("Cancel")}})
     }
@@ -346,6 +388,7 @@ private fun ClaimlyHome(
                     Panel(names.getValue(active.id)) {
                         StatusLabel(active.state.label())
                         Text(active.amountSummary())
+                        TextButton(enabled = !busy && downloadBatch == null, onClick = { openRename(active) }) { Text("Rename claim") }
                     }
                     BatchSummary(active)
                     active.expenses.forEach { expense ->
@@ -437,7 +480,7 @@ private fun ClaimlyHome(
                                     TextButton(enabled = !busy && renameInput.isNotBlank() && renameInput.none(Char::isISOControl), onClick = {
                                         val name = renameInput.trim()
                                         renameOpen = false
-                                        run { exported = actions.renameExport(active.id, name) }
+                                        run { exported = actions.renameExport(active.id, name); refresh() }
                                     }) { Text("Save name") }
                                 },
                                 dismissButton = { TextButton(onClick = { renameOpen = false }) { Text("Cancel") } }
@@ -477,7 +520,7 @@ private fun ClaimlyHome(
                         busy || captureUri != null, { receiptQuery = it }, { receiptStatus = it.name }, ::chooseImport,
                         if (platform != null) ({ captureMenu = true }) else null, { selectedId = it.id }
                     )
-                    "Claims" -> ClaimsList(batches, names, busy, { draftDialog = true }) {
+                    "Claims" -> ClaimsList(batches, names, busy, { draftDialog = true }, { actionBatchId = it.id }) {
                         batchId = it.id
                         exported = null
                     }
