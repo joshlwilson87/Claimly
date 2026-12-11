@@ -49,6 +49,7 @@ interface ClaimActions {
     suspend fun removeExpense(batchId: String, expenseId: String)
     suspend fun preview(document: DocumentRef, page: Int, masks: List<PageRect>): ByteArray
     suspend fun recordedExport(batchId: String): ExportResult? = null
+    suspend fun renameExport(batchId: String, name: String): ExportResult = throw UnsupportedOperationException("Renaming is unavailable")
     suspend fun exportNamed(batchId: String, name: String): ExportResult = export(batchId)
     suspend fun export(batchId: String): ExportResult
     suspend fun transition(batchId: String, target: BatchState)
