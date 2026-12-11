@@ -9,6 +9,15 @@ val distributionVersion = providers.gradleProperty("claimlyVersionCode").map { v
     value.toInt()
 }
 
+val updateFeed = providers.environmentVariable("CLAIMLY_UPDATE_BASE_URL").orElse("").get().let { base ->
+    if (base.isEmpty()) "" else {
+        require(base.matches(Regex("https://[a-zA-Z0-9.-]+(?::[0-9]+)?(?:/[a-zA-Z0-9_/-]+)?/?"))) {
+            "CLAIMLY_UPDATE_BASE_URL must be a credential-free HTTPS base URL"
+        }
+        base.trimEnd('/') + "/latest.json"
+    }
+}
+
 android {
     namespace = "au.org.claimly"
     compileSdk = 35
@@ -25,7 +34,8 @@ android {
             matchingFallbacks += "release"
         }
     }
-    buildFeatures { compose = true }
+    defaultConfig { buildConfigField("String", "CLAIMLY_UPDATE_FEED", "\"$updateFeed\"") }
+    buildFeatures { compose = true; buildConfig = true }
     compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }
     kotlinOptions { jvmTarget = "17" }
     sourceSets {

@@ -84,7 +84,10 @@ class MainActivity : FragmentActivity() {
                 var percent by remember { mutableStateOf<String?>(null) }
                 var lockRequired by remember { mutableStateOf<Boolean?>(null) }
                 var unlocked by remember { mutableStateOf(false) }
-                var updatesOpen by remember { mutableStateOf(false) }
+                var updatesOpen by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+                val updater = remember { RemoteUpdateSource(applicationContext) }
+                var startupRelease by remember { mutableStateOf<RemoteUpdateSource.Release?>(null) }
+                var startupChecked by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
                 var revision by remember { mutableIntStateOf(0) }
                 LaunchedEffect(services, revision) {
                     val config = services.access { services.configuration.settings() }
@@ -104,7 +107,23 @@ class MainActivity : FragmentActivity() {
                         services.ledger, services.storage, ready.documents.engine, services.configuration,
                         platform, percent, services, onUpdates = { updatesOpen = true }
                         ) { setup = true }
-                        if (updatesOpen) LocalUpdateDialog(this@MainActivity) { updatesOpen = false }
+                        LaunchedEffect(updatesOpen) {
+                            if (!updatesOpen && !startupChecked && updater.feed.isNotBlank()) {
+                                try {
+                                    startupRelease = updater.check(updater.feed)
+                                    if (startupRelease != null) updatesOpen = true
+                                } catch (cancelled: CancellationException) {
+                                    throw cancelled
+                                } catch (_: Exception) {
+                                    // Startup is offline-capable. Settings can show the check error on demand.
+                                }
+                                startupChecked = true
+                            }
+                        }
+                        if (updatesOpen) LocalUpdateDialog(this@MainActivity, updater, startupRelease) {
+                            updatesOpen = false
+                            startupRelease = null
+                        }
                     }
                     null -> CircularProgressIndicator()
                 }

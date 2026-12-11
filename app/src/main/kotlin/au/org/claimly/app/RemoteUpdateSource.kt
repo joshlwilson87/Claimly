@@ -1,6 +1,7 @@
 package au.org.claimly.app
 
 import android.content.Context
+import au.org.claimly.BuildConfig
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
@@ -15,13 +16,13 @@ import java.util.concurrent.TimeUnit
 import kotlin.coroutines.coroutineContext
 
 /** A release feed supplies metadata, not trust: every APK must also match the installed signer. */
-internal class RemoteUpdateSource(private val context: Context) {
-    data class Release(val version: Long, val url: HttpUrl, val sha256: String, val bytes: Long)
-    private val client = OkHttpClient.Builder()
-        .followRedirects(false).followSslRedirects(false)
-        .connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS)
-        .callTimeout(180, TimeUnit.SECONDS).build()
+internal class RemoteUpdateSource(
+    private val context: Context,
+    private val client: OkHttpClient = defaultClient
+) {
+    val feed: String = BuildConfig.CLAIMLY_UPDATE_FEED
 
+    data class Release(val version: Long, val url: HttpUrl, val sha256: String, val bytes: Long)
     private fun https(value: String): HttpUrl = value.toHttpUrl().also {
         require(it.isHttps && it.username.isEmpty() && it.password.isEmpty() && it.fragment == null) {
             "An HTTPS update URL without embedded credentials is required."
@@ -50,7 +51,7 @@ internal class RemoteUpdateSource(private val context: Context) {
         }
     }
 
-    suspend fun download(release: Release): File = withContext(Dispatchers.IO) {
+    suspend fun download(release: Release, onProgress: (Float) -> Unit): File = withContext(Dispatchers.IO) {
         require(release.url.isHttps && release.bytes in 1..ApkInspector.MAX_APK_BYTES)
         val directory = File(context.cacheDir, "claimly-updates")
         check(directory.isDirectory || directory.mkdirs())
@@ -61,6 +62,7 @@ internal class RemoteUpdateSource(private val context: Context) {
             client.newCall(Request.Builder().url(release.url).build()).execute().use { response ->
                 require(response.isSuccessful) { "Update download failed (HTTP ${response.code})." }
                 checkNotNull(response.body).byteStream().use { input ->
+                    var percent = 0
                     file.outputStream().use { output ->
                         val buffer = ByteArray(64 * 1024)
                         while (true) {
@@ -71,6 +73,11 @@ internal class RemoteUpdateSource(private val context: Context) {
                             require(count <= release.bytes) { "APK exceeds advertised size." }
                             digest.update(buffer, 0, n)
                             output.write(buffer, 0, n)
+                            val completed = (count * 100 / release.bytes).toInt()
+                            if (completed != percent) {
+                                percent = completed
+                                onProgress(percent / 100f)
+                            }
                         }
                     }
                 }
@@ -84,5 +91,11 @@ internal class RemoteUpdateSource(private val context: Context) {
             file.delete()
             throw failure
         }
+    }
+    private companion object {
+        private val defaultClient = OkHttpClient.Builder()
+            .followRedirects(false).followSslRedirects(false)
+            .connectTimeout(15, TimeUnit.SECONDS).readTimeout(30, TimeUnit.SECONDS)
+            .callTimeout(180, TimeUnit.SECONDS).build()
     }
 }

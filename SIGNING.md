@@ -37,3 +37,13 @@ Android requires the installed package to have a compatible signing certificate.
 The backup code already encrypts portable snapshots and validates their ledger. The Android integration needs to capture a consistent snapshot of the live ledger, private settings, reminders and documents. Restore should stage an isolated generation and switch it atomically after stopping writers. Verify a round trip and rollback on a disposable Android installation before enabling the import action for real data.
 
 Once restore is verified, add an in-app version check against a private update channel. Preserve user confirmation for installation and validate package identity, version and signing certificate before handing an update to Android.
+
+## In-app update feed
+
+Use a dedicated Cloudflare R2 bucket and HTTPS custom domain serving the bucket root. The download host serves only signed APKs and latest.json. The Claimly source repository stays private. APKs on this host are publicly downloadable.
+
+1. In the private source repository, set Actions variables `CLAIMLY_UPDATE_BASE_URL` to the download origin, `CLAIMLY_UPDATE_BUCKET` to the dedicated bucket name and `CLAIMLY_UPDATE_S3_ENDPOINT` to the R2 S3 API endpoint. Configure the download origin to respect the feed's no-store header.
+2. Create a bucket-scoped R2 Object Read & Write token. Add its access key and secret as Actions secrets `CLAIMLY_UPDATE_ACCESS_KEY_ID` and `CLAIMLY_UPDATE_SECRET_ACCESS_KEY`. The token stays in Actions. The APK receives the public HTTPS feed address.
+3. After Android verification succeeds for the release commit, dispatch Signed Claimly APK on prototype/r13. Supply the signed baseline run when changing the baseline from v10. The workflow checks the upgrade, uploads the manual ZIP, publishes an immutable APK, verifies the bytes served by HTTPS, then advances latest.json. Keep the baseline ZIP available for future verification and retain published APKs for active versions.
+
+Without a configured download origin, signed ZIP distribution and the Settings APK picker remain available. Install the first feed-enabled build manually. Claimly checks after startup and offers verified downloads. Android still asks for installation approval.

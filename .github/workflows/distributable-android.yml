@@ -7,6 +7,7 @@ on:
         description: Previous permanent signing run ID for a real upgrade test
         required: false
         type: string
+        default: "48717670422"
 
 permissions:
   contents: read
@@ -21,6 +22,8 @@ jobs:
     if: github.ref == 'refs/heads/prototype/r13' && github.run_attempt == 1
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    env:
+      CLAIMLY_UPDATE_BASE_URL: ${{ vars.CLAIMLY_UPDATE_BASE_URL }}
     steps:
       - name: Check signing setup
         env:
@@ -107,3 +110,17 @@ jobs:
           name: Claimly-prototype-v${{ env.CLAIMLY_VERSION_CODE }}
           path: ${{ runner.temp }}/claimly-signed/next.apk
           if-no-files-found: error
+
+      - name: Publish verified update
+        if: vars.CLAIMLY_UPDATE_BASE_URL != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CLAIMLY_UPDATE_BUCKET: ${{ vars.CLAIMLY_UPDATE_BUCKET }}
+          CLAIMLY_UPDATE_S3_ENDPOINT: ${{ vars.CLAIMLY_UPDATE_S3_ENDPOINT }}
+          AWS_ACCESS_KEY_ID: ${{ secrets.CLAIMLY_UPDATE_ACCESS_KEY_ID }}
+          AWS_SECRET_ACCESS_KEY: ${{ secrets.CLAIMLY_UPDATE_SECRET_ACCESS_KEY }}
+          AWS_DEFAULT_REGION: auto
+        run: |
+          gh api "repos/${GITHUB_REPOSITORY}/actions/workflows/android.yml/runs?head_sha=${GITHUB_SHA}&status=success" \
+            --jq '.total_count' | awk '$1 > 0 { verified = 1 } END { exit !verified }'
+          bash scripts/publish-android-update.sh "$RUNNER_TEMP/claimly-signed/next.apk" "$CLAIMLY_VERSION_CODE"
