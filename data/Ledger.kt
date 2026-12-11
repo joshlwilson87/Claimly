@@ -92,10 +92,20 @@ class Ledger(private val store: LedgerStore) {
         require(result.workbooks.isNotEmpty() && result.workbooks.size == result.supportingPdfs.size)
         s.copy(batches = s.batches + (b.id to b.copy(state = BatchState.EXPORTED)), exports = s.exports + (b.id to result.copy(workbooks = result.workbooks.toList(), supportingPdfs = result.supportingPdfs.toList())))
     } }
+    fun renameExport(id: String, name: String): ExportResult {
+        val clean = name.trim()
+        require(clean.length in 1..100 && clean.none(Char::isISOControl))
+        return store.update { s ->
+            require(s.batches.getValue(id).state != BatchState.DRAFT)
+            val existing = s.exports.getValue(id)
+            s.copy(exports = s.exports + (id to existing.copy(name = clean)))
+        }.exports.getValue(id)
+    }
     fun transition(id: String, target: BatchState) { store.update { s ->
         val b = s.batches.getValue(id)
-        require((b.state == BatchState.EXPORTED && target == BatchState.SUBMITTED) || (b.state == BatchState.SUBMITTED && target == BatchState.PAID))
-        s.copy(batches = s.batches + (id to b.copy(state = target)))
+        require((b.state == BatchState.EXPORTED && target in setOf(BatchState.DRAFT, BatchState.SUBMITTED)) || (b.state == BatchState.SUBMITTED && target == BatchState.PAID)) { "This claim cannot change to that status." }
+        s.copy(batches = s.batches + (id to b.copy(state = target)),
+            exports = if (target == BatchState.DRAFT) s.exports - id else s.exports)
     } }
     fun addAccount(name: String) { store.update { s -> val n = name.trim(); require(n.isNotEmpty()); require(s.accounts.none { it.equals(n, true) }); s.copy(accounts = s.accounts + n) } }
 }
