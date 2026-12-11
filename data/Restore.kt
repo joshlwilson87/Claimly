@@ -38,6 +38,7 @@ class RestoreStore(private val file: File, private val envelope: EncryptedEnvelo
                 }
             }
             s.batches.values.forEach { b ->
+                require(b.name == null || b.name.length in 1..100 && b.name.none(Char::isISOControl))
                 require(b.expenses.all { (it.kind == ClaimKind.REIMBURSEMENT) == (b.kind == BatchKind.REIMBURSEMENT) })
                 require(b.expenses.all { it.kind != ClaimKind.REIMBURSEMENT || it.account in s.accounts })
                 val export = s.exports[b.id]
