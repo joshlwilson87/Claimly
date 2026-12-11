@@ -19,7 +19,7 @@ data class ReviewedReceiptItem(
 data class AllocatableReceiptItem(val item: ReviewedReceiptItem, val remainingGross: Long, val remainingGst: Long?)
 data class Allocation(val itemId: String, val grossCents: Long, val gstCents: Long?)
 data class Expense(val id: String, val invoiceId: String, val kind: ClaimKind, val date: String, val description: String, val grossCents: Long, val gstCents: Long?, val account: String?, val businessPercent: String?, val allocations: List<Allocation> = emptyList(), val masks: List<PageRect> = emptyList())
-data class Batch(val id: String, val kind: BatchKind, val state: BatchState, val expenses: List<Expense>)
+data class Batch(val id: String, val kind: BatchKind, val state: BatchState, val expenses: List<Expense>, val name: String? = null)
 data class SupportingEntry(val document: DocumentRef, val reference: String, val description: String, val grossCents: Long, val claimGstCents: Long, val masks: List<PageRect>)
 data class ExportResult(val workbooks: List<DocumentRef>, val supportingPdfs: List<DocumentRef>, val name: String? = null)
 /** One naming rule for downloads, ZIP entries and shared attachments. */
@@ -45,6 +45,8 @@ interface ClaimActions {
     suspend fun invoices(): List<Invoice>
     suspend fun batches(): List<Batch>
     suspend fun createBatch(kind: BatchKind): Batch
+    suspend fun renameBatch(batchId: String, name: String) { throw UnsupportedOperationException("Renaming unavailable") }
+    suspend fun deleteDraft(batchId: String) { throw UnsupportedOperationException("Deletion unavailable") }
     suspend fun saveExpense(batchId: String, expense: Expense)
     suspend fun removeExpense(batchId: String, expenseId: String)
     suspend fun preview(document: DocumentRef, page: Int, masks: List<PageRect>): ByteArray
