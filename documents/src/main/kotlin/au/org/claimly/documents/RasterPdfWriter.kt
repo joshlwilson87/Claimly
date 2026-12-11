@@ -16,14 +16,26 @@ internal class RasterPdfWriter(private val out: OutputStream) {
     private fun begin(id:Int) { offsets[id]=position; text("$id 0 obj\n") }
     private fun end()=text("\nendobj\n")
     init { text("%PDF-1.4\n") }
-    fun page(width:Int,height:Int,row:(Int,ByteArray)->Unit) {
+    fun page(width:Int,height:Int,row:(Int,ByteArray)->Unit) =
+        writePage(width,height,"FlateDecode") { sink ->
+            DeflaterOutputStream(sink).use { zip ->
+                val buffer=ByteArray(width*3)
+                for(y in 0 until height){row(y,buffer);zip.write(buffer)}
+            }
+        }
+
+    /** JPEG must be newly encoded from the rendered page. */
+    fun jpegPage(width:Int,height:Int,encode:(OutputStream)->Unit) =
+        writePage(width,height,"DCTDecode",encode)
+
+    private fun writePage(width:Int,height:Int,filter:String,encode:(OutputStream)->Unit) {
         check(!finished && !failed); require(width in 1..3000 && height in 1..3000); require(pages.size<100)
         failed=true // Remain poisoned if any write or row callback fails.
         val image=allocate(); val length=allocate(); val content=allocate(); val page=allocate()
-        begin(image); text("<< /Type /XObject /Subtype /Image /Width $width /Height $height /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /FlateDecode /Length $length 0 R >>\nstream\n")
+        begin(image); text("<< /Type /XObject /Subtype /Image /Width $width /Height $height /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /$filter /Length $length 0 R >>\nstream\n")
         val start=position
         val sink=object:OutputStream(){ override fun write(b:Int)=bytes(byteArrayOf(b.toByte())); override fun write(b:ByteArray,off:Int,len:Int){out.write(b,off,len);position+=len} }
-        DeflaterOutputStream(sink).use { zip -> val buffer=ByteArray(width*3); for(y in 0 until height){row(y,buffer);zip.write(buffer)} }
+        encode(sink)
         val size=position-start; text("\nendstream");end()
         begin(length);text(size.toString());end()
         val commands="q\n595 0 0 842 0 0 cm\n/Im0 Do\nQ\n"
