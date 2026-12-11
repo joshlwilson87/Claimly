@@ -17,6 +17,8 @@ class IoClaimActions(private val delegate: ClaimActions, private val services: R
  override suspend fun invoices()=call{delegate.invoices()}
  override suspend fun batches()=call{delegate.batches()}
  override suspend fun createBatch(kind:BatchKind)=call{delegate.createBatch(kind)}
+ override suspend fun renameBatch(batchId:String,name:String)=call{delegate.renameBatch(batchId,name)}
+ override suspend fun deleteDraft(batchId:String)=call{delegate.deleteDraft(batchId)}
  override suspend fun saveExpense(batchId:String,expense:Expense)=call{delegate.saveExpense(batchId,expense)}
  override suspend fun removeExpense(batchId:String,expenseId:String)=call{delegate.removeExpense(batchId,expenseId)}
  override suspend fun preview(document:DocumentRef,page:Int,masks:List<PageRect>)=call{delegate.preview(document,page,masks)}
