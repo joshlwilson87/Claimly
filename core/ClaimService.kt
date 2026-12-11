@@ -39,6 +39,8 @@ class ClaimService(private val ledger: Ledger, private val storage: DocumentAcce
     override suspend fun invoices() = ledger.snapshot().invoices.values.toList()
     override suspend fun batches() = ledger.snapshot().batches.values.toList()
     override suspend fun createBatch(kind: BatchKind) = ledger.createBatch(kind)
+    override suspend fun renameBatch(batchId: String, name: String) = ledger.renameBatch(batchId, name)
+    override suspend fun deleteDraft(batchId: String) = ledger.deleteDraft(batchId)
     override suspend fun saveExpense(batchId: String, expense: Expense) = ledger.saveExpense(batchId, expense)
     override suspend fun removeExpense(batchId: String, expenseId: String) = ledger.removeExpense(batchId, expenseId)
     override suspend fun preview(document: DocumentRef, page: Int, masks: List<PageRect>): ByteArray {
@@ -65,7 +67,7 @@ class ClaimService(private val ledger: Ledger, private val storage: DocumentAcce
             books += bytes.inputStream().use { storage.store("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", it) }
             pdfs += documents.compileSupportingPdf(entries)
         }
-        val result = ExportResult(books.toList(), pdfs.toList(), name)
+        val result = ExportResult(books.toList(), pdfs.toList(), name ?: batch.name)
         ledger.recordExport(batch, result)
         return result
     }
