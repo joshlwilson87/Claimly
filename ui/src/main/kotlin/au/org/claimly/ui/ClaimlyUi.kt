@@ -412,6 +412,36 @@ private fun ClaimlyHome(
                     }
                     exported?.let { result ->
                         Panel("Export files") {
+                            var renameOpen by rememberSaveable(active.id) { mutableStateOf(false) }
+                            var renameInput by rememberSaveable(active.id) { mutableStateOf("") }
+                            OutlinedButton(enabled = !busy && downloadBatch == null, onClick = {
+                                renameInput = result.name ?: names.getValue(active.id)
+                                renameOpen = true
+                            }) { Text("Rename export files") }
+                            if (renameOpen) AlertDialog(
+                                onDismissRequest = { renameOpen = false },
+                                title = { Text("Rename claim export") },
+                                text = {
+                                    Column {
+                                        OutlinedTextField(value = renameInput,
+                                            onValueChange = { renameInput = it.take(100) },
+                                            label = { Text("Claim name") }, singleLine = true)
+                                        Text("Only filenames change. Claim amounts and status stay the same.")
+                                        if (renameInput.isNotBlank()) {
+                                            Text(ExportNames.workbook(renameInput, 0, result.workbooks.size))
+                                            Text(ExportNames.pdf(renameInput, 0, result.supportingPdfs.size))
+                                        }
+                                    }
+                                },
+                                confirmButton = {
+                                    TextButton(enabled = !busy && renameInput.isNotBlank() && renameInput.none(Char::isISOControl), onClick = {
+                                        val name = renameInput.trim()
+                                        renameOpen = false
+                                        run { exported = actions.renameExport(active.id, name) }
+                                    }) { Text("Save name") }
+                                },
+                                dismissButton = { TextButton(onClick = { renameOpen = false }) { Text("Cancel") } }
+                            )
                             result.name?.let { Text(it) }
                             Text("${result.workbooks.size} workbook(s) · ${result.supportingPdfs.size} PDF(s)")
                             if (platform != null) {
