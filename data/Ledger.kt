@@ -63,6 +63,19 @@ class Ledger(private val store: LedgerStore) {
         val b = Batch(UUID.randomUUID().toString(), kind, BatchState.DRAFT, emptyList())
         store.update { it.copy(batches = it.batches + (b.id to b)) }; return b
     }
+    fun renameBatch(id: String, name: String) { store.update { s ->
+        val clean = name.trim()
+        require(clean.length in 1..100 && clean.none(Char::isISOControl))
+        val batch = s.batches.getValue(id)
+        val export = s.exports[id]
+        s.copy(batches = s.batches + (id to batch.copy(name = clean)),
+            exports = if (export == null) s.exports else s.exports + (id to export.copy(name = clean)))
+    } }
+    fun deleteDraft(id: String) { store.update { s ->
+        require(s.batches.getValue(id).state == BatchState.DRAFT) { "Only drafts can be deleted." }
+        require(id !in s.exports)
+        s.copy(batches = s.batches - id)
+    } }
     fun saveExpense(batchId: String, expense: Expense) { store.update { s ->
         val b = s.batches.getValue(batchId); require(b.state == BatchState.DRAFT)
         require((b.kind == BatchKind.REIMBURSEMENT) == (expense.kind == ClaimKind.REIMBURSEMENT))
@@ -90,7 +103,7 @@ class Ledger(private val store: LedgerStore) {
         val b = s.batches.getValue(expected.id)
         require(b == expected && b.state == BatchState.DRAFT && b.expenses.isNotEmpty())
         require(result.workbooks.isNotEmpty() && result.workbooks.size == result.supportingPdfs.size)
-        s.copy(batches = s.batches + (b.id to b.copy(state = BatchState.EXPORTED)), exports = s.exports + (b.id to result.copy(workbooks = result.workbooks.toList(), supportingPdfs = result.supportingPdfs.toList())))
+        s.copy(batches = s.batches + (b.id to b.copy(state = BatchState.EXPORTED, name = result.name ?: b.name)), exports = s.exports + (b.id to result.copy(workbooks = result.workbooks.toList(), supportingPdfs = result.supportingPdfs.toList())))
     } }
     fun renameExport(id: String, name: String): ExportResult {
         val clean = name.trim()
@@ -98,7 +111,7 @@ class Ledger(private val store: LedgerStore) {
         return store.update { s ->
             require(s.batches.getValue(id).state != BatchState.DRAFT)
             val existing = s.exports.getValue(id)
-            s.copy(exports = s.exports + (id to existing.copy(name = clean)))
+            s.copy(batches = s.batches + (id to s.batches.getValue(id).copy(name = clean)), exports = s.exports + (id to existing.copy(name = clean)))
         }.exports.getValue(id)
     }
     fun transition(id: String, target: BatchState) { store.update { s ->
