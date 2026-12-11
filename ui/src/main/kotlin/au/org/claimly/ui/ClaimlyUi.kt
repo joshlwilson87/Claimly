@@ -139,18 +139,18 @@ private fun ClaimlyHome(
     val zipPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/zip"), ::receiveDestination)
     val workbookPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"), ::receiveDestination)
     val pdfPicker = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf"), ::receiveDestination)
-    fun chooseDownload(id: String, name: String, kind: ExportFileKind, index: Int = 0) {
+    fun chooseDownload(id: String, name: String, kind: ExportFileKind, index: Int = 0, count: Int = 1) {
         if (busy || downloadBatch != null) return
         savedNotice = false
         downloadBatch = id
         downloadKind = kind.name
         downloadIndex = index
-        val stem = name.replace(Regex("[^A-Za-z0-9_-]+"), "-").trim('-').ifBlank { "Claim" }
+        val stem = ExportNames.stem(name)
         try {
             when (kind) {
                 ExportFileKind.ZIP -> zipPicker.launch("$stem.zip")
-                ExportFileKind.WORKBOOK -> workbookPicker.launch("$stem-${index + 1}.xlsx")
-                ExportFileKind.SUPPORTING_PDF -> pdfPicker.launch("$stem-supporting-${index + 1}.pdf")
+                ExportFileKind.WORKBOOK -> workbookPicker.launch(ExportNames.workbook(name, index, count))
+                ExportFileKind.SUPPORTING_PDF -> pdfPicker.launch(ExportNames.pdf(name, index, count))
             }
         } catch (_: Exception) {
             downloadBatch = null
@@ -262,6 +262,8 @@ private fun ClaimlyHome(
     }
     val allocations = remember(invoices, batches) { receiptAllocations(invoices, batches) }
     val names = remember(batches) { batchNames(batches) }
+    var exportNameDialog by rememberSaveable { mutableStateOf(false) }
+    var exportNameInput by rememberSaveable { mutableStateOf("") }
     var discardDialog by remember { mutableStateOf(false) }
     var confirmation by remember { mutableStateOf<Pair<String, suspend ()->Unit>?>(null) }
     fun confirm(message:String, operation:suspend ()->Unit) { confirmation=message to operation }
@@ -360,8 +362,30 @@ private fun ClaimlyHome(
                     }
                     if (active.state == BatchState.DRAFT) {
                         PrimaryAction("Export claim", !busy && active.expenses.isNotEmpty()) {
-                            run { exported = actions.export(active.id); refresh() }
+                            exportNameInput = names.getValue(active.id)
+                            exportNameDialog = true
                         }
+                        if (exportNameDialog) AlertDialog(
+                            onDismissRequest = { exportNameDialog = false },
+                            title = { Text("Name your claim") },
+                            text = {
+                                Column {
+                                    OutlinedTextField(value = exportNameInput,
+                                        onValueChange = { exportNameInput = it.take(100) },
+                                        label = { Text("Claim name") }, singleLine = true)
+                                    Text("Used for the spreadsheet, supporting PDF and ZIP.")
+                                }
+                            },
+                            confirmButton = {
+                                TextButton(enabled = exportNameInput.isNotBlank() && exportNameInput.none(Char::isISOControl), onClick = {
+                                    val name = exportNameInput.trim()
+                                    exportNameDialog = false
+                                    run { exported = actions.exportNamed(active.id, name); refresh() }
+                                }) { Text("Export") }
+                            },
+                            dismissButton = { TextButton(onClick = { exportNameDialog = false }) { Text("Cancel") } }
+                        )
+
                     }
                     val target = when (active.state) {
                         BatchState.EXPORTED -> BatchState.SUBMITTED
@@ -387,17 +411,18 @@ private fun ClaimlyHome(
                     }
                     exported?.let { result ->
                         Panel("Export files") {
+                            result.name?.let { Text(it) }
                             Text("${result.workbooks.size} workbook(s) · ${result.supportingPdfs.size} PDF(s)")
                             if (platform != null) {
                                 PrimaryAction("Save to device (ZIP)", !busy && downloadBatch == null) {
-                                    chooseDownload(active.id, names.getValue(active.id), ExportFileKind.ZIP)
+                                    chooseDownload(active.id, result.name ?: names.getValue(active.id), ExportFileKind.ZIP)
                                 }
                                 result.workbooks.indices.forEach { index ->
                                     OutlinedButton(enabled = !busy && downloadBatch == null, onClick = {
-                                        chooseDownload(active.id, names.getValue(active.id), ExportFileKind.WORKBOOK, index)
+                                        chooseDownload(active.id, result.name ?: names.getValue(active.id), ExportFileKind.WORKBOOK, index, result.workbooks.size)
                                     }) { Text("Save spreadsheet ${index + 1}") }
                                     OutlinedButton(enabled = !busy && downloadBatch == null, onClick = {
-                                        chooseDownload(active.id, names.getValue(active.id), ExportFileKind.SUPPORTING_PDF, index)
+                                        chooseDownload(active.id, result.name ?: names.getValue(active.id), ExportFileKind.SUPPORTING_PDF, index, result.supportingPdfs.size)
                                     }) { Text("Save supporting PDF ${index + 1}") }
                                 }
                                 OutlinedButton(enabled = !busy, onClick = { run { platform.shareExport(result) } }) {
